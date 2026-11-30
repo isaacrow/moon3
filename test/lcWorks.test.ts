@@ -69,3 +69,62 @@ test('an accepted link lands on the Work: a Hub as bf:expressionOf, an LC Work a
   assert.deepEqual(workFacts(both).linked.sort(), [hub, 'http://id.loc.gov/resources/works/123'].sort());
   assert.equal(withLcLink({ '@graph': [{ '@type': 'bf:Instance' }] }, hub, 'hub'), null);
 });
+
+// Plan step A3, the batch: searches LC can answer, names in both scripts, dates, and suggestions kept below
+// "high" unless a contributor and the title both agree.
+import { nameAlike, birthYear, withoutDates, cleanTitle, HIGH } from '../supabase/functions/server/lcWorks.tsx';
+
+test('searches LC can answer: the surname of a name in either order, the main title without its subtitle', () => {
+  const kramer = workFacts(doc('Sumerians', ['Samuel Noah Kramer'], { 'bf:title': { '@type': 'bf:Title', 'bf:mainTitle': 'Sumerians', 'bf:subtitle': 'Their History, Culture, and Character' } }));
+  assert.deepEqual(kramer.mainTitles, ['Sumerians']);
+  assert.deepEqual(searchesFor(kramer), ['kramer sumerians', 'sumerians']);
+  const ranked = rank(kramer, parseHits(fixture('works-kramer-sumerians.json'), 'work'));
+  assert.match(ranked[0].label, /^Kramer, Samuel Noah, 1897-1990\. The Sumerians/);
+  assert.ok(ranked[0].score >= HIGH);
+  // The edition and the series in brackets are not part of the title.
+  assert.equal(cleanTitle('History of the Arabs, Revised 10th Edition'), 'History of the Arabs');
+  assert.equal(cleanTitle('The Inner Journey (PARABOLA Anthology Series)'), 'The Inner Journey');
+  assert.deepEqual(searchesFor(workFacts(doc('Ibn Khaldun', ['Ibn Khaldūn'], { 'bf:title': { 'bf:mainTitle': 'Ibn Khaldūn', 'bf:subtitle': 'Muqaddimah' } }))).slice(0, 1), ['ibn khaldun muqaddimah'], 'a main title that is the name: the subtitle is searched');
+});
+
+test("the uniform title in the record's access point is matched too", () => {
+  const f = workFacts(doc('Children of the alley', ['Maḥfūẓ, Najīb, 1911-2006'], { 'bflc:aap': { '@value': 'Maḥfūẓ, Najīb, 1911-2006. Awlād ḥāritnā' } }));
+  assert.ok(f.titles.includes('Awlād ḥāritnā'), f.titles.join(' | '));
+  const g = workFacts(doc('Ali b. Abi Talib', [], { 'bflc:aap': 'Ali b. Abi Talib' }));
+  assert.deepEqual(g.titles, ['Ali b. Abi Talib'], 'no contributor: the access point is the title');
+});
+
+test('a name in Arabic script matches its romanized form; dates aside, and other birth years mean another person', () => {
+  assert.ok(nameAlike('نجيب محفوظ', 'Maḥfūẓ, Najīb, 1911-2006') >= 0.8);
+  assert.ok(nameAlike('محفوظ، نجيب، 1911-2006', 'Maḥfūẓ, Najīb') >= 0.8);
+  assert.equal(nameAlike('علي', 'Ali, Tariq'), 0, 'a short name alone never matches across scripts');
+  assert.equal(withoutDates('Abū Nuwās, approximately 756-approximately 810'), 'Abū Nuwās');
+  assert.equal(withoutDates('الميرداماد، محمد باقر بن محمد، توفي 1041 هجري'), 'الميرداماد، محمد باقر بن محمد');
+  assert.equal(birthYear('Maḥfūẓ, Najīb, 1911-2006'), 1911);
+  assert.equal(birthYear('Garnett, Lucy Mary Jane, -1934'), null);
+
+  const palace = workFacts(doc('Palace Walk', ['نجيب محفوظ']));
+  const ranked = rank(palace, parseHits(fixture('works-palace-walk.json'), 'work'));
+  assert.match(ranked[0].label, /^Maḥfūẓ, Najīb, 1911-2006\. Palace walk/);
+  assert.ok(ranked[0].score >= HIGH && ranked[0].reasons.includes('contributor'));
+
+  const c = { uri: 'http://id.loc.gov/resources/works/2', kind: 'work' as const, label: 'Lee, Harper, 1890-1950. Eden', titles: ['Eden'], contributors: ['Lee, Harper, 1890-1950'], languages: [], dates: [], identifiers: [] };
+  const other = scoreCandidate({ titles: ['Eden'], contributors: ['Lee, Harper, 1926-2016'], lccns: [], linked: [] }, c);
+  assert.ok(other.score < 0.6 && other.reasons.includes('other dates'), `${other.score} ${other.reasons}`);
+  const same = scoreCandidate({ titles: ['Eden'], contributors: ['Lee, Harper, 1890-1950'], lccns: [], linked: [] }, c);
+  assert.ok(same.score >= HIGH && same.reasons.includes('dates'));
+});
+
+test('below "high": the same author\'s other book, a title with nobody named, a translation into another language', () => {
+  const adamson = workFacts(doc('Philosophy in the Islamic World', ['Peter Adamson'], { 'bf:language': { '@id': 'http://id.loc.gov/vocabulary/languages/eng' } }));
+  const ranked = rank(adamson, parseHits(fixture('works-adamson-philosophy.json'), 'work'));
+  assert.equal(ranked[0].label, 'Adamson, Peter, 1972-. Philosophy in the Islamic world');
+  for (const c of ranked.filter((x) => /jurisprudence|very short|volume 4/i.test(x.label))) assert.ok(c.score < HIGH, `${c.label} ${c.score}`);
+
+  const guide = workFacts(doc('Baghdad', ['Catherine Arnold'], { 'bf:title': { 'bf:mainTitle': 'Baghdad', 'bf:subtitle': 'The Bradt City Guide' } }));
+  for (const c of rank(guide, parseHits(fixture('works-baghdad-title.json'), 'work'))) assert.ok(c.score < HIGH, `${c.label} ${c.score}`);
+
+  const irshad = workFacts(doc('Irshad', ['Muzaffer Ozak'], { 'bf:language': { '@id': 'http://id.loc.gov/vocabulary/languages/eng' } }));
+  const hub = rank(irshad, parseHits(fixture('hubs-ozak-irshad.json'), 'hub'))[0];
+  assert.ok(hub && /Albanian/.test(hub.label) && hub.score < HIGH && hub.reasons.includes('other language'), `${hub?.label} ${hub?.score}`);
+});
