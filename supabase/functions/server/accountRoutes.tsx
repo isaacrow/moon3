@@ -31,7 +31,7 @@ const SESSION_PREFIX = "moon:session:";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export const SUPER_ADMIN_USERNAME = "isaac";
-const SUPER_ADMIN_EMAIL = "isaac@moon.local";
+export const SUPER_ADMIN_EMAIL = "isaac@moon.local";
 const RESERVED_USERNAMES = new Set([SUPER_ADMIN_USERNAME, "admin", "tester"]);
 const INVITE_PREFIX = "moon:invite:";
 
@@ -43,7 +43,7 @@ type AccountStatus = "pending" | "approved" | "rejected";
 export const ACCOUNT_ROLES = ["tester", "cataloger", "reviewer", "manuscripts"] as const;
 type AccountRole = typeof ACCOUNT_ROLES[number];
 
-interface StoredAccount {
+export interface StoredAccount {
   username: string;
   email: string;
   institution: string;
@@ -68,7 +68,7 @@ interface Session {
   expiresAt: string;
 }
 
-const SUPER_ADMIN_PUBLIC = {
+export const SUPER_ADMIN_PUBLIC = {
   username: SUPER_ADMIN_USERNAME,
   email: SUPER_ADMIN_EMAIL,
   institution: "Moon Library Architecture Core (Super Admin)",
@@ -78,7 +78,7 @@ const SUPER_ADMIN_PUBLIC = {
   approvedAt: "2024-01-01T00:00:00.000Z",
 };
 
-function toPublic(a: StoredAccount) {
+export function toPublic(a: StoredAccount) {
   const { passwordHash: _h, salt: _s, kdf: _k, iterations: _i, ...rest } = a;
   return rest;
 }
@@ -98,16 +98,16 @@ function parse<T>(value: unknown): T | null {
 const randomToken = randomHex;
 
 // ─── Wrong tries (see signInSafety.tsx for the rules) ────────
-type TryKeys = Record<TryScope, string>;
+export type TryKeys = Record<TryScope, string>;
 
 /** How long this caller is locked out (ms), looking at the given counters; 0 = not locked. */
-async function lockedMs(keys: TryKeys, scopes: TryScope[]): Promise<number> {
+export async function lockedMs(keys: TryKeys, scopes: TryScope[]): Promise<number> {
   const now = Date.now();
   const states = await Promise.all(scopes.map((k) => kv.get(keys[k]).then((v: unknown) => parse<TryState>(v)).catch(() => null)));
   return Math.max(0, ...states.map((st) => lockedFor(st, now)));
 }
 
-async function countWrongTry(keys: TryKeys, scopes: TryScope[]): Promise<void> {
+export async function countWrongTry(keys: TryKeys, scopes: TryScope[]): Promise<void> {
   const now = Date.now();
   await Promise.all(scopes.map(async (k) => {
     const state = parse<TryState>(await kv.get(keys[k]).catch(() => null));
@@ -120,7 +120,7 @@ function tooManyTries(c: any, ms: number, extra: Record<string, unknown> = {}) {
   return c.json({ success: false, ...extra, message: lockMessage(ms) }, 429);
 }
 
-async function getAccount(username: string): Promise<StoredAccount | null> {
+export async function getAccount(username: string): Promise<StoredAccount | null> {
   return parse<StoredAccount>(await kv.get(ACCOUNT_PREFIX + username.trim().toLowerCase()));
 }
 
@@ -129,7 +129,7 @@ async function listAccounts(): Promise<StoredAccount[]> {
   return rows.map((r) => parse<StoredAccount>(r)).filter((a): a is StoredAccount => !!a);
 }
 
-async function findAccount(identifier: string): Promise<StoredAccount | null> {
+export async function findAccount(identifier: string): Promise<StoredAccount | null> {
   const id = identifier.trim().toLowerCase();
   const direct = await getAccount(id);
   if (direct) return direct;
@@ -138,7 +138,7 @@ async function findAccount(identifier: string): Promise<StoredAccount | null> {
   return all.find((a) => a.email.toLowerCase() === id) || null;
 }
 
-async function createSession(username: string, role: Session["role"]): Promise<string> {
+export async function createSession(username: string, role: Session["role"]): Promise<string> {
   const token = randomToken();
   const session: Session = {
     username,
@@ -209,7 +209,7 @@ const LAST_SEEN_WRITE_MS = 30_000;
 const ONLINE_WINDOW_MS = 2 * 60_000;
 const lastSeenWritten = new Map<string, number>();
 
-async function touchLastSeen(username: string, force = false): Promise<void> {
+export async function touchLastSeen(username: string, force = false): Promise<void> {
   const key = username.trim().toLowerCase();
   const now = Date.now();
   if (!force) {
@@ -243,9 +243,12 @@ function withPresence<T extends { username: string }>(account: T, seen: Map<stri
 }
 
 // ─── Register ────────────────────────────────────────────────
-accountRoutes.post("/api/accounts/register", async (c) => {
+/** The outcome of a Moon Studio sign-up or sign-in, for the route to send (and for oneAccountRoutes.tsx). */
+export interface StaffResult { status: number; body: Record<string, unknown>; account?: StoredAccount; headers?: Record<string, string> }
+
+/** Makes a Moon Studio account (approved at once as a tester) and signs it in. Used by /api/accounts/register and /api/one/register. */
+export async function registerStaff(c: any, body: any): Promise<StaffResult> {
   try {
-    const body = await c.req.json();
     const username = String(body.username || "").trim();
     const email = String(body.email || "").trim();
     const institution = String(body.institution || "").trim();
@@ -253,19 +256,19 @@ accountRoutes.post("/api/accounts/register", async (c) => {
     const inviteCode = String(body.inviteCode || "").trim();
 
     if (!/^[\p{L}\p{N}._-]{2,40}$/u.test(username)) {
-      return c.json({ success: false, message: "Username must be 2-40 letters, numbers, dots, dashes or underscores." }, 400);
+      return { status: 400, body: { success: false, message: "Username must be 2-40 letters, numbers, dots, dashes or underscores." } };
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return c.json({ success: false, message: "A valid email address is required." }, 400);
+      return { status: 400, body: { success: false, message: "A valid email address is required." } };
     }
     if (!institution) {
-      return c.json({ success: false, message: "Institution or Organization is required." }, 400);
+      return { status: 400, body: { success: false, message: "Institution or Organization is required." } };
     }
     if (password.length < PASSWORD_MIN_LENGTH || password.length > PASSWORD_MAX_LENGTH) {
-      return c.json({ success: false, message: `Password must be at least ${PASSWORD_MIN_LENGTH} characters.` }, 400);
+      return { status: 400, body: { success: false, message: `Password must be at least ${PASSWORD_MIN_LENGTH} characters.` } };
     }
     if (RESERVED_USERNAMES.has(username.toLowerCase())) {
-      return c.json({ success: false, message: "This username is reserved. Please choose another." }, 409);
+      return { status: 409, body: { success: false, message: "This username is reserved. Please choose another." } };
     }
 
     const all = await listAccounts();
@@ -273,7 +276,7 @@ accountRoutes.post("/api/accounts/register", async (c) => {
       (a) => a.username.toLowerCase() === username.toLowerCase() || a.email.toLowerCase() === email.toLowerCase(),
     );
     if (taken || email.toLowerCase() === SUPER_ADMIN_EMAIL) {
-      return c.json({ success: false, message: "A tester with this username or email already exists." }, 409);
+      return { status: 409, body: { success: false, message: "A tester with this username or email already exists." } };
     }
 
     // An invite code approves the account at once. Codes are made by the Super Admin and kept in the
@@ -283,13 +286,13 @@ accountRoutes.post("/api/accounts/register", async (c) => {
     if (inviteCode) {
       const keys = await tryKeys("invite", clientAddress(c.req.header("x-forwarded-for")));
       const locked = await lockedMs(keys, ["address"]);
-      if (locked) return tooManyTries(c, locked);
+      if (locked) return { status: 429, headers: { "Retry-After": String(Math.ceil(locked / 1000)) }, body: { success: false, message: lockMessage(locked) } };
       inviteStoreKey = await inviteKey(inviteCode);
       invite = parse<InviteCode>(await kv.get(inviteStoreKey));
       const problem = inviteProblem(invite, Date.now());
       if (problem) {
         await countWrongTry(keys, ["address"]);
-        return c.json({ success: false, message: `${problem} Leave the code empty to ask for approval instead.` }, 400);
+        return { status: 400, body: { success: false, message: `${problem} Leave the code empty to ask for approval instead.` } };
       }
     }
 
@@ -316,12 +319,54 @@ accountRoutes.post("/api/accounts/register", async (c) => {
     const token = await createSession(account.username, account.role);
     await touchLastSeen(account.username, true).catch(() => {});
     console.log(`[ACCOUNTS] Registered ${username} (approved automatically)`);
-    return c.json({ success: true, status: account.status, token, user: toPublic(account) });
+    return { status: 200, body: { success: true, status: account.status, token, user: toPublic(account) }, account };
   } catch (error) {
     console.error("[ACCOUNTS] Register error:", error);
-    return c.json({ success: false, message: "Registration failed on the server. Please try again." }, 500);
+    return { status: 500, body: { success: false, message: "Registration failed on the server. Please try again." } };
   }
-});
+}
+
+export async function staffRespond(c: any, r: StaffResult) {
+  for (const [k, v] of Object.entries(r.headers || {})) c.header(k, v);
+  return c.json(r.body, r.status as any);
+}
+
+accountRoutes.post("/api/accounts/register", async (c) => staffRespond(c, await registerStaff(c, await c.req.json().catch(() => ({})))));
+
+/**
+ * Checks a Moon Studio password without making a session or counting tries (oneAccountRoutes.tsx does both).
+ * "none" when no Moon Studio account has this username or email.
+ */
+export type StaffCheck =
+  | { kind: "none" }
+  | { kind: "wrong"; tryId: string }
+  | { kind: "pending" | "rejected"; tryId: string; account: StoredAccount }
+  | { kind: "ok"; tryId: string; username: string; email: string; role: Session["role"]; user: Record<string, unknown>; account?: StoredAccount };
+export async function checkStaff(identifier: string, password: string): Promise<StaffCheck> {
+  const id = identifier.trim().toLowerCase();
+  if (id === SUPER_ADMIN_USERNAME || id === SUPER_ADMIN_EMAIL) {
+    if (password.length > PASSWORD_MAX_LENGTH || !safeEqual(password, ADMIN_PASSWORD)) return { kind: "wrong", tryId: SUPER_ADMIN_USERNAME };
+    return { kind: "ok", tryId: SUPER_ADMIN_USERNAME, username: SUPER_ADMIN_USERNAME, email: SUPER_ADMIN_EMAIL, role: "admin", user: SUPER_ADMIN_PUBLIC };
+  }
+  const account = await findAccount(id);
+  if (!account) return { kind: "none" };
+  const check = password.length > PASSWORD_MAX_LENGTH ? { ok: false, upgrade: false } : await verifyPassword(password, account);
+  if (!check.ok) return { kind: "wrong", tryId: id };
+  if (check.upgrade) {
+    Object.assign(account, await hashPassword(password));
+    await kv.set(ACCOUNT_PREFIX + account.username.toLowerCase(), account)
+      .catch((e) => console.error("[ACCOUNTS] Could not upgrade a stored password:", e));
+  }
+  if (account.status !== "approved") return { kind: account.status, tryId: id, account };
+  return { kind: "ok", tryId: id, username: account.username, email: account.email, role: account.role, user: toPublic(account), account };
+}
+
+/** Whether a Moon Studio account (or the Super Admin) uses this email. */
+export async function staffEmailTaken(email: string): Promise<boolean> {
+  const e = email.trim().toLowerCase();
+  if (e === SUPER_ADMIN_EMAIL) return true;
+  return (await listAccounts()).some((a) => a.email.trim().toLowerCase() === e);
+}
 
 // ─── Login ───────────────────────────────────────────────────
 accountRoutes.post("/api/accounts/login", async (c) => {
@@ -408,7 +453,7 @@ accountRoutes.post("/api/accounts/me/heartbeat", async (c) => {
 // ─── Profile pictures ────────────────────────────────────────
 // Stored as a small image the browser has already shrunk (128×128), under moon:avatar:<username>.
 // Read with fetch (the function needs its Authorization header, which an <img> cannot send).
-const AVATAR_PREFIX = "moon:avatar:";
+export const AVATAR_PREFIX = "moon:avatar:";
 const AVATAR_DATA_URI = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/;
 const AVATAR_MAX_CHARS = 100_000; // about 75 KB of image
 

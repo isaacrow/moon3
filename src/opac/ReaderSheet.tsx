@@ -1,11 +1,14 @@
 /**
- * The reader's panel in the catalogue: sign in, create an account, and "My account" (loans, holds, reading
- * history with its switch and "clear", saved books follow the account, delete the account).
+ * The reader's panel in the catalogue: "My account" (photo, loans, holds, reading history with its switch and
+ * "clear", saved books follow the account, delete the account), and the forgotten-password forms.
+ * Signing in and signing up happen on Moon's one sign-in screen (LoginPage.tsx), shared with Moon Studio.
  */
-import React, { useEffect, useState } from 'react';
-import { X, LogOut, Trash2, History, BookOpen, CalendarClock } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { X, LogOut, Trash2, History, BookOpen, CalendarClock, Camera } from 'lucide-react';
 import { t } from './i18n';
-import { enter, signOut, forget, readerApi, readerError, refreshReader, useReader, emailResetAvailable, askReset, resetPassword } from './readerAccount';
+import { signOut, forget, readerApi, readerError, refreshReader, useReader, emailResetAvailable, askReset, resetPassword, setPhoto, goToAccountScreen } from './readerAccount';
+import { Avatar } from './AccountMenu';
+import { shrink } from '../app/utils/avatars';
 
 export type ReaderMode = 'signin' | 'register' | 'account' | 'forgot' | 'reset';
 
@@ -15,8 +18,10 @@ const inputStyle: React.CSSProperties = { width: '100%', padding: '10px 12px', b
 const label: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, fontWeight: 600 };
 const h3: React.CSSProperties = { margin: '14px 0 6px', fontSize: 15, display: 'flex', alignItems: 'center', gap: 6 };
 
-export function ReaderSheet({ mode: initial, onClose, onOpenBook, onStaff, resetCode }: {
+export function ReaderSheet({ mode: initial, focus, onClose, onOpenBook, onStaff, resetCode }: {
   mode: ReaderMode; onClose: () => void; onOpenBook: (id: string) => void; onStaff?: () => void;
+  /** "loans": open My account at the loans and holds. */
+  focus?: 'loans' | null;
   /** From the emailed link (?reset=...): opens "Set a new password" with the code filled in. */
   resetCode?: string;
 }) {
@@ -35,10 +40,10 @@ export function ReaderSheet({ mode: initial, onClose, onOpenBook, onStaff, reset
           <button className="icon-btn" onClick={onClose} aria-label={t('إغلاق', 'Close')}><X size={18} /></button>
         </div>
         <div className="sheet-body">
-          {shown === 'account' && me ? <Account onOpenBook={onOpenBook} />
+          {shown === 'account' && me ? <Account onOpenBook={onOpenBook} focus={focus} />
             : shown === 'forgot' ? <ForgotForm setMode={setMode} />
             : shown === 'reset' ? <ResetForm initialCode={resetCode} onDone={() => setMode('account')} />
-            : <EnterForm mode={shown as 'signin' | 'register'} setMode={setMode} />}
+            : <EnterLinks setMode={setMode} />}
         </div>
         {onStaff && (
           <p className="muted" style={{ fontSize: 12, margin: '12px 0 0' }}>
@@ -51,45 +56,15 @@ export function ReaderSheet({ mode: initial, onClose, onOpenBook, onStaff, reset
   );
 }
 
-function EnterForm({ mode, setMode }: { mode: 'signin' | 'register'; setMode: (m: ReaderMode) => void }) {
-  const [email, setEmail] = useState('');
-  const [name, setName] = useState('');
-  const [password, setPassword] = useState('');
-  const [keepHistory, setKeepHistory] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const register = mode === 'register';
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true); setError('');
-    const r = await enter(register ? 'register' : 'login', register ? { email, name, password, keepHistory } : { email, password });
-    setBusy(false);
-    if (!r.ok) setError(r.error);
-  };
+/** Signed out: sign in or make an account on Moon's one sign-in screen, which brings the reader back here. */
+function EnterLinks({ setMode }: { setMode: (m: ReaderMode) => void }) {
   return (
-    <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {register && <label style={label}>{t('الاسم', 'Name')}<input style={inputStyle} required value={name} onChange={e => setName(e.target.value)} autoComplete="name" dir="auto" /></label>}
-      <label style={label}>{t('البريد الإلكتروني', 'Email')}<input style={inputStyle} type="email" required value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" dir="ltr" /></label>
-      <label style={label}>{t('كلمة المرور', 'Password')}<input style={inputStyle} type="password" required minLength={register ? 8 : 1} value={password} onChange={e => setPassword(e.target.value)} autoComplete={register ? 'new-password' : 'current-password'} dir="ltr" /></label>
-      {register && (
-        <>
-          <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 14 }}>
-            <input type="checkbox" checked={keepHistory} onChange={e => setKeepHistory(e.target.checked)} style={{ marginTop: 4 }} />
-            <span>{t('احتفظ بسجل الكتب التي أستعيرها', 'Keep a list of the books I borrow')}</span>
-          </label>
-          <p className="muted" style={{ fontSize: 12, margin: 0 }}>
-            {t('يحفظ Moon اسمك وبريدك والكتب التي تحفظها، وسجل ما تستعيره إن أبقيت الخيار مفعّلًا. سجلّك لك وحدك: لا يراه موظفو المكتبة. يمكنك إيقافه أو مسحه أو حذف حسابك كله في أي وقت، ويُحذف الحساب الذي لا يُستخدم سنتين.',
-              'Moon keeps your name, your email, the books you save, and the books you borrow if you leave the box ticked. Your history is yours alone: library staff do not see it. You can turn it off, clear it or delete your whole account at any time, and an account unused for two years is deleted.')}
-          </p>
-        </>
-      )}
-      {error && <p role="alert" style={{ color: '#b91c1c', margin: 0, fontSize: 14 }}>{error}</p>}
-      <button className="btn-black" disabled={busy} style={{ justifyContent: 'center' }}>{register ? t('إنشاء الحساب', 'Create account') : t('دخول', 'Sign in')}</button>
-      <button type="button" className="inline-link" onClick={() => { setError(''); setMode(register ? 'signin' : 'register'); }}>
-        {register ? t('لديك حساب؟ سجّل الدخول', 'Have an account? Sign in') : t('ليس لديك حساب؟ أنشئ حسابًا', 'No account yet? Create one')}
-      </button>
-      {!register && <button type="button" className="inline-link" onClick={() => setMode('forgot')}>{t('نسيت كلمة المرور؟', 'Forgot your password?')}</button>}
-    </form>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <p style={{ margin: 0 }}>{t('حساب واحد للفهرس ولمحرر Moon.', 'One account for the catalogue and the Moon editor.')}</p>
+      <button className="btn-black" style={{ justifyContent: 'center' }} onClick={() => goToAccountScreen('signin')}>{t('دخول', 'Sign in')}</button>
+      <button className="btn-ghost" style={{ justifyContent: 'center' }} onClick={() => goToAccountScreen('register')}>{t('إنشاء حساب', 'Create an account')}</button>
+      <button type="button" className="inline-link" onClick={() => setMode('forgot')}>{t('نسيت كلمة المرور؟', 'Forgot your password?')}</button>
+    </div>
   );
 }
 
@@ -151,8 +126,11 @@ function ResetForm({ initialCode, onDone }: { initialCode?: string; onDone: () =
   );
 }
 
-function Account({ onOpenBook }: { onOpenBook: (id: string) => void }) {
+function Account({ onOpenBook, focus }: { onOpenBook: (id: string) => void; focus?: 'loans' | null }) {
   const { me } = useReader();
+  const loansRef = useRef<HTMLHeadingElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (focus === 'loans') loansRef.current?.scrollIntoView({ block: 'start' }); }, [focus]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [deleting, setDeleting] = useState(false);
@@ -172,7 +150,23 @@ function Account({ onOpenBook }: { onOpenBook: (id: string) => void }) {
     : <span dir="auto">{title || t('كتاب', 'A book')}</span>;
   return (
     <div style={{ display: 'flex', flexDirection: 'column' }}>
-      <div><b dir="auto">{me.reader.name}</b><div className="muted" style={{ fontSize: 13 }} dir="ltr">{me.reader.email}</div></div>
+      <div className="acct-photo" style={{ marginTop: 0 }}>
+        <Avatar name={me.reader.name} photo={me.reader.photo} size={56} />
+        <div style={{ minWidth: 0, flex: 1 }}><b dir="auto">{me.reader.name}</b><div className="muted" style={{ fontSize: 13, overflowWrap: 'anywhere' }} dir="ltr">{me.reader.email}</div></div>
+      </div>
+      <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+        <button className="btn-ghost" disabled={busy} onClick={() => fileRef.current?.click()}><Camera size={14} /> {me.reader.photo ? t('غيّر الصورة', 'Change photo') : t('أضف صورة', 'Add a photo')}</button>
+        {me.reader.photo && <button className="btn-ghost" disabled={busy} onClick={async () => { setBusy(true); const r = await setPhoto(null); setBusy(false); if (!r.ok) setMsg(r.error); }}>{t('احذف الصورة', 'Remove photo')}</button>}
+        <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file) return;
+          setBusy(true); setMsg('');
+          try { const r = await setPhoto(await shrink(file)); if (!r.ok) setMsg(r.error); }
+          catch { setMsg(t('تعذّر قراءة هذه الصورة.', 'Could not read that picture.')); }
+          setBusy(false);
+        }} />
+      </div>
       {me.libraries.length ? (
         <p className="muted" style={{ fontSize: 13, margin: '6px 0 0' }}>{me.libraries.map(l => t(`بطاقة ${l.card} في ${l.library}`, `Card ${l.card} at ${l.library}`)).join(' · ')}</p>
       ) : (
@@ -180,7 +174,7 @@ function Account({ onOpenBook }: { onOpenBook: (id: string) => void }) {
       )}
       {msg && <p role="status" style={{ fontSize: 14, margin: '8px 0 0' }}>{msg}</p>}
 
-      <h3 style={h3}><BookOpen size={16} /> {t('معك الآن', 'Out to you now')}</h3>
+      <h3 style={h3} ref={loansRef}><BookOpen size={16} /> {t('معك الآن', 'Out to you now')}</h3>
       {me.loans.length === 0 ? <p className="muted" style={{ margin: 0, fontSize: 14 }}>{t('لا شيء.', 'Nothing.')}</p> : me.loans.map(l => (
         <div key={l.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 14, padding: '4px 0' }}>
           {book(l.record_id, l.record_title)}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { GoToCatalogue } from './GoToCatalogue';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { Badge } from './ui/badge';
@@ -497,6 +498,9 @@ Each is a real edition from Open Library; its author is linked to Wikidata, LC a
 
         {isSuperAdmin && <OpacVisitsCard isAr={isAr} />}
         {isSuperAdmin && <OpacInsightsCard isAr={isAr} />}
+
+        {/* One account: the public catalogue is one click away (the same sign-in works there). */}
+        <GoToCatalogue isAr={isAr} className="sm:text-xl" note={isAr ? 'الفهرس العام: حسابك نفسه يعمل هناك' : 'The public catalogue: your account works there too'} />
 
         {/* Stats Grid - Glass Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">

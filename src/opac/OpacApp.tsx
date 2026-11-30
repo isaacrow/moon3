@@ -32,8 +32,9 @@ import { MOON_API, moonHeaders } from '../app/utils/moonApi';
 import { relationWords } from '../../supabase/functions/server/workRelations.tsx';
 import { setEntityNames } from './searchIndex';
 import { useLoansOut, loanLine, useEResources, matchResources, type EResource } from './libraryServices';
-import { useReader, pushSaved, readerApi, readerError, refreshReader } from './readerAccount';
+import { useReader, pushSaved, readerApi, readerError, refreshReader, goToAccountScreen } from './readerAccount';
 import { ReaderSheet, type ReaderMode } from './ReaderSheet';
+import { AccountMenu } from './AccountMenu';
 import { t, opacLang, setOpacLang, type OpacLang } from './i18n';
 import { IiifViewer } from './IiifViewer';
 import { readDate, bothCalendars } from '../services/hijri';
@@ -263,6 +264,9 @@ function TransmissionChain({ copies }: { copies: Array<{ id: string; heldBy?: st
 
 // ---------------------------------------------------------------------------
 
+/** "Forgot your password?" on the sign-in screen opens the catalogue's reset panel (?forgot=1). */
+const FORGOT: boolean = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('forgot');
+
 /** A reset code from the emailed link, read once when the page loads (readerReset.tsx). */
 const RESET_CODE: string | undefined = typeof window === 'undefined' ? undefined : new URLSearchParams(window.location.search).get('reset') || undefined;
 
@@ -280,7 +284,19 @@ export function OpacApp({ onOpenEditor }: { onOpenEditor?: () => void }) {
     u.searchParams.delete('reset');
     window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash);
   }, [resetCode]);
-  const [readerOpen, setReaderOpen] = useState<ReaderMode | null>(resetCode ? 'reset' : null);
+  const [readerOpen, setReaderOpenRaw] = useState<ReaderMode | null>(resetCode ? 'reset' : FORGOT ? 'forgot' : null);
+  const [readerFocus, setReaderFocus] = useState<'loans' | null>(null);
+  const setReaderOpen = useCallback((m: ReaderMode | null) => {
+    if (m === 'signin' || m === 'register') { goToAccountScreen(m); return; }
+    setReaderFocus(null);
+    setReaderOpenRaw(m);
+  }, []);
+  useEffect(() => {
+    if (!FORGOT) return;
+    const u = new URL(window.location.href);
+    u.searchParams.delete('forgot');
+    window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash);
+  }, []);
   const { me } = useReader();
   const [toast, setToast] = useState<string | null>(null);
   const [navOpen, setNavOpen] = useState(false);
@@ -408,7 +424,8 @@ export function OpacApp({ onOpenEditor }: { onOpenEditor?: () => void }) {
             <button className="btn-ghost lang-switch" onClick={switchLang} lang={lang === 'ar' ? 'en' : 'ar'}
               aria-label={lang === 'ar' ? 'Switch to English' : 'التبديل إلى العربية'}>{lang === 'ar' ? 'English' : 'العربية'}</button>
             {me ? (
-              <button className="btn-ghost sign-in" onClick={() => setReaderOpen('account')} dir="auto">{t('حسابي', 'My account')}</button>
+              <AccountMenu me={me} onAccount={() => setReaderOpen('account')} onSaved={() => setSavedOpen(true)}
+                onLoans={() => { setReaderOpen('account'); setReaderFocus('loans'); }} />
             ) : (
               <>
                 <button className="btn-ghost sign-in" onClick={() => { reportAction('sign_in'); setReaderOpen('signin'); }}>{t('دخول', 'Sign in')}</button>
@@ -451,7 +468,7 @@ export function OpacApp({ onOpenEditor }: { onOpenEditor?: () => void }) {
 
       {savedOpen && <SavedSheet ctx={ctx} onClose={() => setSavedOpen(false)} />}
       {readerOpen && (
-        <ReaderSheet mode={readerOpen} onClose={() => setReaderOpen(null)} resetCode={resetCode}
+        <ReaderSheet mode={readerOpen} focus={readerFocus} onClose={() => setReaderOpen(null)} resetCode={resetCode}
           onOpenBook={(id) => { setReaderOpen(null); go({ mode: 'work', id }); }}
           onStaff={onOpenEditor ? () => { setReaderOpen(null); onOpenEditor(); } : undefined} />
       )}

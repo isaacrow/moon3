@@ -14,6 +14,10 @@
  *   GET    /reader/forgot            whether reset by email is set up
  *   POST   /reader/forgot {email, lang}  emails a reset link (the same answer whether or not the account exists)
  *   POST   /reader/reset {code, password}   sets the new password, signs out everywhere, signs in here
+ *   PUT    /reader/me/photo {image}   DELETE /reader/me/photo   the picture in the catalogue header
+ *
+ * One sign-in for the catalogue and Moon Studio (/api/one/...) is in oneAccountRoutes.tsx; it uses the helpers
+ * exported here.
  */
 import { Hono } from "npm:hono";
 import * as kv from "./kv_store.tsx";
@@ -23,6 +27,8 @@ import {
   type TryState, type TryScope,
 } from "./signInSafety.tsx";
 import { readRegistration, cleanEmail, sessionExpiry, inactiveBefore, cleanRecordId, PASSWORD_MAX, PASSWORD_MIN } from "./readers.tsx";
+import { cleanPhoto } from "./oneAccount.tsx";
+import { AVATAR_PREFIX } from "./accountRoutes.tsx";
 import { makeResetCode, normalizeCode, resetExpiry, resetLink, resetEmail, sendBrevo } from "./readerReset.tsx";
 
 const readerRoutes = new Hono();
@@ -30,7 +36,7 @@ const P = "/reader";
 const sb = (): any => getClient();
 const parse = <T,>(v: unknown): T | null => { if (!v) return null; if (typeof v === "string") { try { return JSON.parse(v); } catch { return null; } } return v as T; };
 
-async function startSession(readerId: string): Promise<string> {
+export async function startSession(readerId: string): Promise<string> {
   const token = randomHex(32);
   const { error } = await sb().from("reader_sessions").insert({ token_hash: await sha256Hex(token), reader_id: readerId, expires_at: sessionExpiry(new Date()) });
   if (error) throw error;
@@ -39,10 +45,10 @@ async function startSession(readerId: string): Promise<string> {
 }
 
 /** The signed-in reader, or null. */
-async function readerOf(c: any): Promise<any | null> {
+export async function readerOf(c: any): Promise<any | null> {
   const token = c.req.header("X-Moon-Reader");
   if (!token || !/^[0-9a-f]{64}$/.test(token)) return null;
-  const { data } = await sb().from("reader_sessions").select("expires_at, reader:readers(id, email, name, keep_history, created_at, last_seen_at)")
+  const { data } = await sb().from("reader_sessions").select("expires_at, reader:readers(id, email, name, keep_history, created_at, last_seen_at, staff_username)")
     .eq("token_hash", await sha256Hex(token)).maybeSingle();
   if (!data?.reader || new Date(data.expires_at).getTime() < Date.now()) return null;
   // Seen today: keeps the account from being deleted as unused (one write a day at most).
@@ -54,17 +60,17 @@ async function readerOf(c: any): Promise<any | null> {
 const signedOut = (c: any) => c.json({ error: "signin" }, 401);
 
 /** Accounts unused for two years go, with their history and saved books (run on sign-up and sign-in). */
-async function deleteUnused() {
+export async function deleteUnused() {
   await sb().from("readers").delete().lt("last_seen_at", inactiveBefore(new Date())).then(() => {}, () => {});
   await sb().from("reader_sessions").delete().lt("expires_at", new Date().toISOString()).then(() => {}, () => {});
 }
 
-async function lockedMs(keys: Record<TryScope, string>): Promise<number> {
+export async function lockedMs(keys: Record<TryScope, string>): Promise<number> {
   const now = Date.now();
   const states = await Promise.all((Object.keys(LIMITS) as TryScope[]).map((k) => kv.get(keys[k]).then((v: unknown) => parse<TryState>(v)).catch(() => null)));
   return Math.max(0, ...states.map((s) => lockedFor(s, now)));
 }
-async function countWrong(keys: Record<TryScope, string>) {
+export async function countWrong(keys: Record<TryScope, string>) {
   const now = Date.now();
   await Promise.all((Object.keys(LIMITS) as TryScope[]).map(async (k) => {
     await kv.set(keys[k], afterWrongTry(parse<TryState>(await kv.get(keys[k]).catch(() => null)), LIMITS[k], now));
@@ -74,17 +80,23 @@ const locked = (c: any, ms: number) => { c.header("Retry-After", String(Math.cei
 
 // ─── Sign up, sign in, sign out ──────────────────────────────
 
+/** At most 10 new accounts from one address in 15 minutes: how long this caller must wait (0 = may sign up; counted). */
+export async function signupWait(c: any): Promise<number> {
+  const key = `moon:reader-signups:${await sha256Hex(clientAddress(c.req.header("x-forwarded-for")))}`;
+  const state = parse<TryState>(await kv.get(key).catch(() => null));
+  const wait = lockedFor(state, Date.now());
+  if (wait) return wait;
+  await kv.set(key, afterWrongTry(state, 10, Date.now()));
+  return 0;
+}
+
 readerRoutes.post(`${P}/register`, async (c) => {
   const read = readRegistration(await c.req.json().catch(() => ({})));
   if ("error" in read) return c.json({ error: read.error }, 400);
   const { reg } = read;
   try {
-    // At most 10 new accounts from one address in 15 minutes.
-    const key = `moon:reader-signups:${await sha256Hex(clientAddress(c.req.header("x-forwarded-for")))}`;
-    const state = parse<TryState>(await kv.get(key).catch(() => null));
-    const wait = lockedFor(state, Date.now());
+    const wait = await signupWait(c);
     if (wait) return locked(c, wait);
-    await kv.set(key, afterWrongTry(state, 10, Date.now()));
     await deleteUnused();
     const pw = await hashPassword(reg.password);
     const { data, error } = await sb().from("readers").insert({
@@ -198,6 +210,7 @@ readerRoutes.get(`${P}/me`, async (c) => {
   if (!me) return signedOut(c);
   try {
     const { data: patrons } = await sb().from("patrons").select("id, library, card").eq("reader_id", me.id);
+    const photo = await photoOf(me);
     const ids = (patrons || []).map((p: any) => p.id);
     const [saved, history, loans, holds] = await Promise.all([
       sb().from("reader_saved").select("record_id, added_at").eq("reader_id", me.id).order("added_at", { ascending: false }),
@@ -206,7 +219,7 @@ readerRoutes.get(`${P}/me`, async (c) => {
       ids.length ? sb().from("holds").select("id, record_id, record_title, library, status, placed_at, expires_at").in("patron_id", ids).in("status", ["waiting", "ready"]).order("placed_at") : { data: [] },
     ]);
     return c.json({
-      reader: { email: me.email, name: me.name, keepHistory: me.keep_history, since: me.created_at },
+      reader: { email: me.email, name: me.name, keepHistory: me.keep_history, since: me.created_at, staffUsername: me.staff_username || null, photo },
       libraries: (patrons || []).map((p: any) => ({ library: p.library, card: p.card })),
       saved: (saved.data || []).map((s: any) => s.record_id),
       history: history.data || [],
@@ -271,6 +284,41 @@ readerRoutes.put(`${P}/saved`, async (c) => {
     if (error) return c.json({ error: "failed" }, 500);
   }
   return c.json({ saved: ids });
+});
+
+// ─── The photo in the catalogue header ───────────────────────
+// One photo per person: an account joined to Moon Studio keeps it with Moon Studio (moon:avatar:<username>), so the
+// same picture shows in both; any other reader keeps it in readers.photo.
+
+async function photoOf(me: any): Promise<string | null> {
+  if (me.staff_username) {
+    const stored = parse<{ image?: string }>(await kv.get(AVATAR_PREFIX + String(me.staff_username).toLowerCase()).catch(() => null));
+    if (stored?.image) return stored.image;
+  }
+  const { data } = await sb().from("readers").select("photo").eq("id", me.id).maybeSingle();
+  return data?.photo || null;
+}
+
+readerRoutes.put(`${P}/me/photo`, async (c) => {
+  const me = await readerOf(c);
+  if (!me) return signedOut(c);
+  const image = cleanPhoto((await c.req.json().catch(() => ({}))).image);
+  if (!image) return c.json({ error: "photo" }, 400);
+  if (me.staff_username) {
+    await kv.set(AVATAR_PREFIX + String(me.staff_username).toLowerCase(), { image, updatedAt: new Date().toISOString() });
+    await sb().from("readers").update({ photo: null }).eq("id", me.id);
+    return c.json({ ok: true });
+  }
+  const { error } = await sb().from("readers").update({ photo: image }).eq("id", me.id);
+  return error ? c.json({ error: "failed" }, 500) : c.json({ ok: true });
+});
+
+readerRoutes.delete(`${P}/me/photo`, async (c) => {
+  const me = await readerOf(c);
+  if (!me) return signedOut(c);
+  if (me.staff_username) await kv.del(AVATAR_PREFIX + String(me.staff_username).toLowerCase()).catch(() => {});
+  const { error } = await sb().from("readers").update({ photo: null }).eq("id", me.id);
+  return error ? c.json({ error: "failed" }, 500) : c.json({ ok: true });
 });
 
 // ─── Holds from the catalogue ────────────────────────────────

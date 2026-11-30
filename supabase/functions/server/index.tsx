@@ -43,6 +43,7 @@ import * as libraryRules from "./libraryRules.tsx";
 import { readSequence, formatNumber, SEQUENCE_KINDS, callNumbersWanted, giveCallNumbers } from "./sequences.tsx";
 import { getClient, withActorStore } from "./db.tsx";
 import readerRoutes from "./readerRoutes.tsx";
+import oneAccountRoutes from "./oneAccountRoutes.tsx";
 import manuscriptsRoutes from "./manuscriptsRoutes.tsx";
 import accountRoutes, { getSession, isAdminSession, canReview, isReviewer, SUPER_ADMIN_USERNAME, libraryOf } from "./accountRoutes.tsx";
 import { applyOwnership, withOwners, withoutOwners, blockedMessage } from "./protectedValues.tsx";
@@ -5260,6 +5261,7 @@ app.route('/make-server-49c0e13c', acquisitionsRoutes);
 app.route('/make-server-49c0e13c', listsRoutes);
 app.route('/make-server-49c0e13c', lcWorksRoutes);
 app.route('/make-server-49c0e13c', readerRoutes);
+app.route('/make-server-49c0e13c', oneAccountRoutes);
 app.route('/make-server-49c0e13c', manuscriptsRoutes);
 
 // ═══════════════════════════════════════════════════════════

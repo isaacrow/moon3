@@ -1,16 +1,19 @@
 /**
  * The reader's account in the catalogue (server: readerRoutes.tsx): the session token kept in this browser, the
  * calls, and one shared state every part of the page reads (signed in or not, the account, loans, holds,
- * history, saved books). Staff sign in to Moon Studio, not here.
+ * history, saved books). One account for the catalogue and Moon Studio (src/app/utils/oneAccount.ts): signing in
+ * happens on Moon Studio's sign-in screen, and a sign-in or sign-out on either page shows on both.
  */
 import { useEffect, useState } from 'react';
 import { MOON_API, moonHeaders } from '../app/utils/moonApi';
 import { t } from './i18n';
+import { READER_KEY, accountScreen, onAccountChange, signOutEverywhere } from '../app/utils/oneAccount';
 
-const TOKEN_KEY = 'moon-reader-session';
+const TOKEN_KEY = READER_KEY;
 
 export interface ReaderMe {
-  reader: { email: string; name: string; keepHistory: boolean; since: string };
+  /** staffUsername: the Moon Studio account joined to this one; photo: the picture for the header (a data address). */
+  reader: { email: string; name: string; keepHistory: boolean; since: string; staffUsername?: string | null; photo?: string | null };
   libraries: Array<{ library: string; card: string }>;
   saved: string[];
   history: Array<{ id: number; record_id: string | null; title: string | null; library: string | null; borrowed_at: string | null; returned_at: string }>;
@@ -75,11 +78,20 @@ export async function refreshReader(): Promise<ReaderMe | null> {
   return me;
 }
 
+// A sign-in or sign-out on the other page, in another tab, or on the sign-in screen: load the account again.
+let watching = false;
+function watch() {
+  if (watching) return;
+  watching = true;
+  onAccountChange(() => { refreshReader(); });
+}
+
 export function useReader(): { me: ReaderMe | null; loaded: boolean } {
   const [, tick] = useState(0);
   useEffect(() => {
     const fn = () => tick((x) => x + 1);
     listeners.add(fn);
+    watch();
     if (!loaded) refreshReader();
     return () => { listeners.delete(fn); };
   }, []);
@@ -116,11 +128,19 @@ export async function resetPassword(code: string, password: string): Promise<{ o
   return { ok: true };
 }
 
+/** Signs out of the catalogue and Moon Studio both (one account). */
 export async function signOut(): Promise<void> {
-  await readerApi('/logout', { body: {} });
-  setToken(null);
   me = null;
   publish();
+  await signOutEverywhere();
+}
+
+/** Sets the header photo (a small data address the browser made) or, with null, takes it away. */
+export async function setPhoto(image: string | null): Promise<{ ok: true } | { ok: false; error: string }> {
+  const r = await readerApi('/me/photo', image ? { method: 'PUT', body: { image } } : { method: 'DELETE', body: {} });
+  if (!r.ok) return { ok: false, error: (r.data as any)?.error === 'photo' ? t('الصورة يجب أن تكون PNG أو JPEG أو WebP صغيرة.', 'The photo must be a small PNG, JPEG or WebP image.') : readerError((r.data as any)?.error) };
+  await refreshReader();
+  return { ok: true };
 }
 
 /** The account was deleted: forget it here too. */
@@ -136,4 +156,13 @@ export const signedIn = () => !!token();
 export async function pushSaved(ids: string[]): Promise<void> {
   if (!token()) return;
   await readerApi('/saved', { method: 'PUT', body: { ids } });
+}
+
+/**
+ * Sign in and sign up are on Moon's one sign-in screen (shared with Moon Studio); it brings the reader back to
+ * this very page afterwards.
+ */
+export function goToAccountScreen(mode: 'signin' | 'register') {
+  const here = window.location.pathname + window.location.search + window.location.hash;
+  window.location.assign(accountScreen(mode === 'register' ? 'signup' : 'signin', here));
 }

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import type { LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext';
 import { Button } from './ui/button';
@@ -36,7 +37,16 @@ import LanyardPassOverlay from './LanyardPassOverlay';
 import ClickSpark from './ClickSpark';
 import Magnet from './Magnet';
 import ShinyText from './ShinyText';
-import { moonFetch } from '../utils/moonApi';
+import { oneSignIn, oneSignUp, accountError, safeReturn, isCataloguePath, keptReader, keptStaff, signOutEverywhere, CATALOGUE_PATH, type OneResult } from '../utils/oneAccount';
+import { GoToCatalogue } from './GoToCatalogue';
+
+/**
+ * Where to go after signing in: the page the person came from (?return=, a page of this site only), else Moon
+ * Studio for staff and the catalogue for readers.
+ */
+function readReturn(): string | null {
+  try { return safeReturn(new URLSearchParams(window.location.search).get('return'), window.location.origin); } catch { return null; }
+}
 
 // Spline Scene URL - 3D interactive scene
 const SPLINE_SCENE_URL = 'https://my.spline.design/3ddesigntextcopycopy-ICjwUjRH9s8O1NCNqRAWjo5g-5OJ/';
@@ -51,9 +61,13 @@ interface LoginPageProps {
 export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps) {
   const isAr = currentLanguage === "ar";
   const { t } = useTranslation();
+  // One sign-in screen for the catalogue and Moon Studio (src/app/utils/oneAccount.ts).
+  const [returnTo] = useState<string | null>(readReturn);
+  const fromCatalogue = isCataloguePath(returnTo);
+  // Signed in to the catalogue only (a reader account: no editing rights in Moon Studio).
+  const [readerOnly, setReaderOnly] = useState(() => !!keptReader() && !keptStaff());
+  const [pendingStaff, setPendingStaff] = useState<OneResult | null>(null);
   const {
-    login,
-    signup,
     users: adminUsers,
     usersLoading,
     usersError,
@@ -68,7 +82,10 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
 
-  // Sign Up / Tester Request State
+  // Sign Up State: everyone gives a name, an email and a password; library staff also a username and library.
+  const [regName, setRegName] = useState('');
+  const [regKeepHistory, setRegKeepHistory] = useState(true);
+  const [regStaff, setRegStaff] = useState(() => !fromCatalogue);
   const [regUsername, setRegUsername] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regInstitution, setRegInstitution] = useState('');
@@ -112,7 +129,8 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
   const [wallpaper, setWallpaper] = useState<'topography' | 'spline'>('topography');
 
   // Opening Animation State ("added a new anmioshons when open")
-  const [showOpeningAnimation, setShowOpeningAnimation] = useState(true);
+  // Coming from the catalogue, the form shows at once (no opening animation).
+  const [showOpeningAnimation, setShowOpeningAnimation] = useState(() => !readReturn());
   const [openingKey, setOpeningKey] = useState(1);
 
   // Expose helper for testing the 3D Lanyard Pass
@@ -187,6 +205,13 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
     runAdminAction(deleteUser, username);
   };
 
+  /** After a sign-in or sign-up: back to the page the person came from, else Moon Studio (staff) or the catalogue. */
+  const goOn = (staff: boolean) => {
+    if (returnTo && !returnTo.startsWith('/moon/')) { window.location.assign(returnTo); return; }
+    if (!staff) window.location.assign(CATALOGUE_PATH);
+    // Staff on Moon Studio: the dashboard opens here.
+  };
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -194,64 +219,46 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
     setPendingApprovalInfo(null);
 
     if (!identifier.trim()) {
-      setError('Username or Email is required');
+      setError(isAr ? 'اكتب بريدك أو اسم المستخدم.' : 'Type your email or username.');
       return;
     }
     if (!password) {
-      setError('Password is required');
+      setError(isAr ? 'اكتب كلمة المرور.' : 'Type your password.');
       return;
     }
 
     setLoading(true);
-
     try {
-      // First verify credentials to show 3D Lanyard ID Card
-      const { data } = await moonFetch('/api/accounts/login', {
-        body: { identifier: identifier.trim(), password },
-      });
-
-      if (data?.success && data.token && data.user) {
-        // Successful login! Cache credentials & show 3D Lanyard Pass
-        setPendingLoginCredentials({ id: identifier.trim(), pass: password });
+      // The Moon Studio session is kept only after the ID card below, so the card shows before the dashboard.
+      const res = await oneSignIn(identifier, password, { holdStaff: true });
+      if (!res.ok) {
+        setError(accountError(res.error, isAr, res.message));
+        return;
+      }
+      if (res.staffUser) {
+        setPendingStaff(res);
         setLanyardPass({
-          user: data.user.username,
-          role: data.user.role === 'admin' ? 'Super Administrator' : 'BIBFRAME Linked Data Tester',
-          institution: data.user.institution || (isAr ? 'المركز الوطني للبيانات المترابطة' : 'National Library / Research Center'),
+          user: res.staffUser.username,
+          role: res.staffUser.role === 'admin' ? 'Super Administrator' : 'BIBFRAME Linked Data Tester',
+          institution: res.staffUser.institution || (isAr ? 'المركز الوطني للبيانات المترابطة' : 'National Library / Research Center'),
           type: 'login',
         });
-      } else {
-        // Standard login error handling
-        const res = await login(identifier, password);
-        if (!res.success) {
-          if (res.status === 'pending') {
-            setError(
-              res.message ||
-                (isAr
-                  ? 'حسابك قيد مراجعة المشرف إسحاق فالح. ستتمكن من تسجيل الدخول فور الموافقة.'
-                  : 'Your account is awaiting approval by administrator Isaac Faleh. Once approved, you can sign in.')
-            );
-          } else {
-            setError(res.message || (isAr ? 'بيانات الدخول غير صحيحة. يرجى التحقق.' : 'Invalid credentials. Please verify your username and password.'));
-          }
-        }
+        return;
       }
-    } catch (err) {
-      const res = await login(identifier, password);
-      if (!res.success) {
-        setError(res.message || (isAr ? 'حدث خطأ أثناء تسجيل الدخول.' : 'An error occurred during login.'));
-      }
+      // A reader account: the catalogue (or the page they came from). Moon Studio gives it no editing rights.
+      setSuccess(isAr ? 'تم الدخول.' : 'You are signed in.');
+      setReaderOnly(true);
+      goOn(false);
     } finally {
       setLoading(false);
     }
   };
 
   const handleProceedFromLanyard = async () => {
-    if (lanyardPass?.type === 'login' && pendingLoginCredentials) {
-      await login(pendingLoginCredentials.id, pendingLoginCredentials.pass);
-    } else if (lanyardPass?.type === 'signup') {
-      setLanyardPass(null);
-      setActiveTab('login');
-      setIdentifier(regUsername);
+    if (lanyardPass?.type === 'login' && pendingStaff) {
+      pendingStaff.keepStaff?.();
+      setPendingStaff(null);
+      goOn(true);
     } else {
       setLanyardPass(null);
     }
@@ -263,60 +270,28 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
     setSuccess('');
     setPendingApprovalInfo(null);
 
-    if (!regUsername.trim()) {
-      setError('User / Username is required');
-      return;
-    }
-    if (!regEmail.trim() || !regEmail.includes('@')) {
-      setError('A valid Email address is required');
-      return;
-    }
-    if (!regInstitution.trim()) {
-      setError('Institution or Organization is required');
-      return;
-    }
-    if (regPassword.length < 8) {
-      setError(isAr ? 'كلمة المرور ٨ خانات على الأقل' : 'Password must be at least 8 characters');
-      return;
-    }
+    if (!regName.trim()) { setError(accountError('name', isAr)); return; }
+    if (!regEmail.trim() || !regEmail.includes('@')) { setError(accountError('email', isAr)); return; }
+    if (regPassword.length < 8) { setError(accountError('password', isAr)); return; }
+    if (regStaff && !regUsername.trim()) { setError(isAr ? 'اكتب اسم مستخدم للمحرر.' : 'Type a username for the editor.'); return; }
+    if (regStaff && !regInstitution.trim()) { setError(isAr ? 'اكتب اسم مكتبتك أو مؤسستك.' : 'Type your library or institution.'); return; }
 
     setLoading(true);
-
     try {
-      const res = await signup({
-        username: regUsername,
-        email: regEmail,
-        institution: regInstitution,
-        password: regPassword,
-        inviteCode: regInviteCode,
+      const res = await oneSignUp({
+        name: regName, email: regEmail, password: regPassword, keepHistory: regKeepHistory,
+        staff: regStaff ? { username: regUsername, institution: regInstitution, inviteCode: regInviteCode } : null,
       });
-
-      if (res.success) {
-        if (res.status === 'pending') {
-          setPendingApprovalInfo({
-            user: regUsername,
-            email: regEmail,
-            institution: regInstitution,
-          });
-          setSuccess(
-            res.message ||
-              (isAr ? 'تم إرسال طلب التسجيل بنجاح! حسابك قيد مراجعة إسحاق فالح.' : 'Tester registration submitted! Your account is pending administrator approval (Isaac Faleh).')
-          );
-          setIdentifier(regUsername);
-        } else {
-          setSuccess(
-            res.message ||
-              (isAr ? 'تم اعتماد الحساب برمز الدعوة. يمكنك تسجيل الدخول الآن.' : 'Account approved with your invite code. You can sign in now.')
-          );
-          setIdentifier(regUsername);
-          setPassword(regPassword);
-          setActiveTab('login');
-        }
-      } else {
-        setError(res.message || 'Failed to submit registration. Username or email may already exist.');
+      if (!res.ok) {
+        setError(accountError(res.error, isAr, res.message));
+        if (res.error === 'taken') setIdentifier(regEmail);
+        return;
       }
+      setSuccess(isAr ? 'أُنشئ حسابك وتم الدخول.' : 'Your account is ready and you are signed in.');
+      if (!res.staffUser) setReaderOnly(true);
+      goOn(!!res.staffUser);
     } catch (err) {
-      setError('An error occurred during registration. Please try again.');
+      setError(accountError('failed', isAr));
       console.error('Signup error:', err);
     } finally {
       setLoading(false);
@@ -753,10 +728,10 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
                       </motion.button>
                       <div>
                         <span className="text-slate-900 block font-black text-xl tracking-tight leading-tight">
-                          {isAr ? "محرر MOON" : "Moon Editor"}
+                          {isAr ? "حساب Moon" : "Moon account"}
                         </span>
                         <span className="text-[10.5px] text-slate-700 font-bold tracking-wider uppercase block mt-0.5">
-                          {isAr ? "بوابة البيانات المترابطة التجريبية ببفريم" : "BIBFRAME Linked Data Pilot Portal"}
+                          {isAr ? "mooon.site · الفهرس ومحرر الفهرسة" : "mooon.site · Catalogue and editor"}
                         </span>
                       </div>
                     </div>
@@ -780,9 +755,9 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
                           transition={{ duration: 0.22, ease: "easeOut" }}
                           className="text-slate-700 text-[11px] font-bold tracking-wide"
                         >
-                          {activeTab === 'login' 
-                            ? (isAr ? "تسجيل الدخول لتجربة المحرر" : "Sign In to Test Editor")
-                            : (isAr ? "طلب حساب فاحص (يتطلب موافقة)" : "Request Access (Requires Approval)")}
+                          {activeTab === 'login'
+                            ? (isAr ? "حساب واحد للفهرس وللمحرر" : "One account for the catalogue and the editor")
+                            : (isAr ? "أنشئ حسابك في Moon" : "Create your Moon account")}
                         </motion.p>
                       </AnimatePresence>
                     </div>
@@ -854,7 +829,7 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
                             transition={{ type: "spring", stiffness: 400, damping: 30 }}
                           />
                         )}
-                        <span className="relative z-10">{isAr ? "طلب الانضمام" : "Sign Up"}</span>
+                        <span className="relative z-10">{isAr ? "إنشاء حساب" : "Sign Up"}</span>
                       </button>
                     </div>
                   </GlassSurface>
@@ -880,7 +855,7 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
                         >
                       <div className="space-y-1.5">
                         <Label className="text-slate-800 text-[11px] font-bold block" htmlFor="identifier">
-                          {isAr ? "اسم المستخدم أو البريد الإلكتروني *" : "User or Email *"}
+                          {isAr ? "البريد الإلكتروني أو اسم المستخدم *" : "Email or username *"}
                         </Label>
                         <div className="relative group">
                           <User strokeWidth={2.5} className={`absolute ${isAr ? 'right-3.5' : 'left-3.5'} top-3.5 h-4.5 w-4.5 text-slate-950 group-focus-within:text-black transition-colors duration-200`} />
@@ -897,7 +872,8 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
                               border: '1px solid rgba(255, 255, 255, 0.96)',
                               boxShadow: '0 2px 10px rgba(0, 0, 0, 0.05)',
                             }}
-                            placeholder={isAr ? "اسم المستخدم أو البريد الإلكتروني" : "Username or email"}
+                            placeholder={isAr ? "البريد الإلكتروني أو اسم المستخدم" : "Email or username"}
+                            autoComplete="username"
                             disabled={loading}
                             dir={isAr ? "rtl" : "ltr"}
                           />
@@ -924,7 +900,8 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
                               border: '1px solid rgba(255, 255, 255, 0.96)',
                               boxShadow: '0 2px 10px rgba(0, 0, 0, 0.05)',
                             }}
-                            placeholder={isAr ? "أدخل كلمة المرور" : "Enter password"}
+                            placeholder={isAr ? "كلمة المرور" : "Password"}
+                            autoComplete="current-password"
                             disabled={loading}
                             dir={isAr ? "rtl" : "ltr"}
                           />
@@ -974,12 +951,12 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
                           {loading ? (
                             <div className="flex items-center gap-2">
                               <div className="w-4 h-4 border-2 border-slate-900/30 border-t-slate-900 rounded-full animate-spin" />
-                              <span>{isAr ? "جارٍ التحقق..." : "Authenticating..."}</span>
+                              <span>{isAr ? "جارٍ الدخول..." : "Signing in..."}</span>
                             </div>
                           ) : (
                             <div className="flex items-center gap-2">
                               <ShinyText
-                                text={isAr ? "تسجيل الدخول إلى محرر MOON" : "SIGN IN TO TEST MOON"}
+                                text={isAr ? "دخول" : "SIGN IN"}
                                 color="#020617"
                                 shineColor="#64748b"
                                 speed={3}
@@ -990,6 +967,11 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
                           )}
                         </Button>
                       </motion.div>
+                      <div className="flex justify-center">
+                        <a href={`${CATALOGUE_PATH}?forgot=1`} className="text-[12px] font-bold text-slate-800 underline underline-offset-4 hover:text-black">
+                          {isAr ? "نسيت كلمة المرور؟" : "Forgot your password?"}
+                        </a>
+                      </div>
                     </motion.form>
                       ) : (
                         <motion.form
@@ -1001,158 +983,42 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
                           transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
                           className="space-y-3"
                         >
-                      {/* Username */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {/* Username */}
-                        <div className="space-y-1">
-                          <Label className="text-slate-800 text-[10.5px] font-bold block" htmlFor="regUsername">
-                            {isAr ? "اسم المستخدم *" : "User / Username *"}
-                          </Label>
-                          <div className="relative group">
-                            <User strokeWidth={2.5} className={`absolute ${isAr ? 'right-3.5' : 'left-3.5'} top-2.5 h-4.5 w-4.5 text-slate-950 group-focus-within:text-black transition-colors`} />
-                            <Input
-                              id="regUsername"
-                              value={regUsername}
-                              onChange={(e) => setRegUsername(e.target.value)}
-                              className={`${isAr ? 'pr-11 pl-4 text-right' : 'pl-11 pr-4 text-left'} h-10 text-slate-900 placeholder:text-slate-500 font-medium transition-all rounded-xl border focus-within:ring-2 focus-within:ring-slate-900/15`}
-                              style={{
-                                background: 'rgba(255, 255, 255, 0.47)',
-                                borderRadius: '12px',
-                                backdropFilter: 'blur(20px)',
-                                WebkitBackdropFilter: 'blur(20px)',
-                                border: '1px solid rgba(255, 255, 255, 0.96)',
-                                boxShadow: '0 2px 10px rgba(0, 0, 0, 0.05)',
-                              }}
-                              placeholder={isAr ? "مثال: سارة أحمد أو sahmed" : "e.g. Sarah Ahmed"}
-                              disabled={loading}
-                              dir={isAr ? "rtl" : "ltr"}
-                              required
-                            />
-                          </div>
-                        </div>
-
-                        {/* Email */}
-                        <div className="space-y-1">
-                          <Label className="text-slate-800 text-[10.5px] font-bold block" htmlFor="regEmail">
-                            {isAr ? "البريد الإلكتروني *" : "EMAIL ADDRESS *"}
-                          </Label>
-                          <div className="relative group">
-                            <Mail strokeWidth={2.5} className={`absolute ${isAr ? 'right-3.5' : 'left-3.5'} top-2.5 h-4.5 w-4.5 text-slate-950 group-focus-within:text-black transition-colors`} />
-                            <Input
-                              id="regEmail"
-                              type="email"
-                              value={regEmail}
-                              onChange={(e) => setRegEmail(e.target.value)}
-                              className={`${isAr ? 'pr-11 pl-4 text-right' : 'pl-11 pr-4 text-left'} h-10 text-slate-900 placeholder:text-slate-500 font-medium transition-all rounded-xl border focus-within:ring-2 focus-within:ring-slate-900/15`}
-                              style={{
-                                background: 'rgba(255, 255, 255, 0.47)',
-                                borderRadius: '12px',
-                                backdropFilter: 'blur(20px)',
-                                WebkitBackdropFilter: 'blur(20px)',
-                                border: '1px solid rgba(255, 255, 255, 0.96)',
-                                boxShadow: '0 2px 10px rgba(0, 0, 0, 0.05)',
-                              }}
-                              placeholder={isAr ? "مثال: sarah@library.iq" : "e.g. sarah@library.edu"}
-                              disabled={loading}
-                              dir={isAr ? "rtl" : "ltr"}
-                              required
-                            />
-                          </div>
-                        </div>
+                        <GlassField id="regName" icon={User} label={isAr ? "الاسم *" : "NAME *"} value={regName} onChange={setRegName}
+                          placeholder={isAr ? "مثال: سارة أحمد" : "e.g. Sarah Ahmed"} disabled={loading} isAr={isAr} autoComplete="name" dirAuto required />
+                        <GlassField id="regEmail" icon={Mail} type="email" label={isAr ? "البريد الإلكتروني *" : "EMAIL *"} value={regEmail} onChange={setRegEmail}
+                          placeholder="name@example.com" disabled={loading} isAr={isAr} autoComplete="email" ltr required />
                       </div>
+                      <GlassField id="regPassword" icon={Lock} type="password" label={isAr ? "كلمة المرور (٨ أحرف على الأقل) *" : "PASSWORD (AT LEAST 8 CHARACTERS) *"} value={regPassword} onChange={setRegPassword}
+                        placeholder={isAr ? "اختر كلمة مرور" : "Choose a password"} disabled={loading} isAr={isAr} autoComplete="new-password" ltr required />
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {/* Institution */}
-                        <div className="space-y-1">
-                          <Label className="text-slate-800 text-[10.5px] font-bold block" htmlFor="regInstitution">
-                            {isAr ? "المؤسسة أو المكتبة أو الجامعة *" : "INSTITUTION / ORGANIZATION *"}
-                          </Label>
-                          <div className="relative group">
-                            <Building2 strokeWidth={2.5} className={`absolute ${isAr ? 'right-3.5' : 'left-3.5'} top-2.5 h-4.5 w-4.5 text-slate-950 group-focus-within:text-black transition-colors`} />
-                            <Input
-                              id="regInstitution"
-                              value={regInstitution}
-                              onChange={(e) => setRegInstitution(e.target.value)}
-                              className={`${isAr ? 'pr-11 pl-4 text-right' : 'pl-11 pr-4 text-left'} h-10 text-slate-900 placeholder:text-slate-500 font-medium transition-all rounded-xl border focus-within:ring-2 focus-within:ring-slate-900/15`}
-                              style={{
-                                background: 'rgba(255, 255, 255, 0.47)',
-                                borderRadius: '12px',
-                                backdropFilter: 'blur(20px)',
-                                WebkitBackdropFilter: 'blur(20px)',
-                                border: '1px solid rgba(255, 255, 255, 0.96)',
-                                boxShadow: '0 2px 10px rgba(0, 0, 0, 0.05)',
-                              }}
-                              placeholder={isAr ? "مثال: مكتبة العتبة، جامعة بغداد" : "e.g. Library of Congress"}
-                              disabled={loading}
-                              dir={isAr ? "rtl" : "ltr"}
-                              required
-                            />
+                      <label className="flex items-start gap-2.5 text-[12.5px] font-semibold text-slate-900 cursor-pointer">
+                        <input type="checkbox" checked={regKeepHistory} onChange={(e) => setRegKeepHistory(e.target.checked)} className="mt-0.5 h-4 w-4 accent-slate-900" disabled={loading} />
+                        <span>{isAr ? "احتفظ بسجل الكتب التي أستعيرها" : "Keep a list of the books I borrow"}</span>
+                      </label>
+                      <p className="text-[11px] leading-relaxed text-slate-700 m-0">
+                        {isAr
+                          ? "يحفظ Moon اسمك وبريدك والكتب التي تحفظها، وسجل ما تستعيره إن أبقيت الخيار مفعّلًا. سجلّك لك وحدك: لا يراه موظفو المكتبة. يمكنك إيقافه أو مسحه أو حذف حسابك في أي وقت."
+                          : "Moon keeps your name, your email, the books you save, and the books you borrow if you leave the box ticked. Your history is yours alone: library staff do not see it. You can turn it off, clear it or delete your account at any time."}
+                      </p>
+
+                      {/* Library staff who catalogue: the editor account too (its role is set by the Super Admin). */}
+                      <label className="flex items-start gap-2.5 text-[12.5px] font-bold text-slate-900 cursor-pointer pt-1 border-t border-slate-900/10">
+                        <input type="checkbox" checked={regStaff} onChange={(e) => setRegStaff(e.target.checked)} className="mt-2.5 h-4 w-4 accent-slate-900" disabled={loading} data-testid="reg-staff" />
+                        <span className="pt-2">{isAr ? "أعمل في مكتبة وأريد الفهرسة في محرر Moon" : "I work in a library and want to catalogue in the Moon editor"}</span>
+                      </label>
+                      {regStaff && (
+                        <div className="space-y-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <GlassField id="regUsername" icon={User} label={isAr ? "اسم المستخدم *" : "USERNAME *"} value={regUsername} onChange={setRegUsername}
+                              placeholder={isAr ? "مثال: sahmed" : "e.g. sahmed"} disabled={loading} isAr={isAr} autoComplete="username" ltr />
+                            <GlassField id="regInstitution" icon={Building2} label={isAr ? "المكتبة أو المؤسسة *" : "LIBRARY / INSTITUTION *"} value={regInstitution} onChange={setRegInstitution}
+                              placeholder={isAr ? "مثال: مكتبة جامعة بغداد" : "e.g. University Library"} disabled={loading} isAr={isAr} dirAuto />
                           </div>
+                          <GlassField id="regInviteCode" icon={KeyRound} label={isAr ? "رمز الدعوة (اختياري)" : "INVITE CODE (OPTIONAL)"} value={regInviteCode} onChange={setRegInviteCode}
+                            placeholder={isAr ? "إن أعطاك المشرف رمزًا" : "If the administrator gave you one"} disabled={loading} isAr={isAr} ltr />
                         </div>
-
-                        {/* Password */}
-                        <div className="space-y-1">
-                          <Label className="text-slate-800 text-[10.5px] font-bold block" htmlFor="regPassword">
-                            {isAr ? "كلمة المرور (٦ خانات على الأقل) *" : "PASSWORD (MIN 6 CHARS) *"}
-                          </Label>
-                          <div className="relative group">
-                            <Lock strokeWidth={2.5} className={`absolute ${isAr ? 'right-3.5' : 'left-3.5'} top-2.5 h-4.5 w-4.5 text-slate-950 group-focus-within:text-black transition-colors`} />
-                            <Input
-                              id="regPassword"
-                              type="password"
-                              value={regPassword}
-                              onChange={(e) => setRegPassword(e.target.value)}
-                              className={`${isAr ? 'pr-11 pl-4 text-right' : 'pl-11 pr-4 text-left'} h-10 text-slate-900 placeholder:text-slate-500 font-medium transition-all rounded-xl border focus-within:ring-2 focus-within:ring-slate-900/15`}
-                              style={{
-                                background: 'rgba(255, 255, 255, 0.47)',
-                                borderRadius: '12px',
-                                backdropFilter: 'blur(20px)',
-                                WebkitBackdropFilter: 'blur(20px)',
-                                border: '1px solid rgba(255, 255, 255, 0.96)',
-                                boxShadow: '0 2px 10px rgba(0, 0, 0, 0.05)',
-                              }}
-                              placeholder={isAr ? "أنشئ كلمة المرور" : "Create password"}
-                              disabled={loading}
-                              dir={isAr ? "rtl" : "ltr"}
-                              required
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Fast-Approval Bypass / Invite Code (Optional) */}
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <Label className="text-slate-800 text-[10.5px] font-bold flex items-center gap-1.5" htmlFor="regInviteCode">
-                            <KeyRound className="w-3.5 h-3.5 text-slate-700" />
-                            <span>{isAr ? "رمز الدعوة والتجاوز الفوري (اختياري)" : "INVITE / BYPASS CODE (OPTIONAL)"}</span>
-                          </Label>
-                          <span className="text-[9.5px] text-slate-700 font-bold px-2 py-0.5 rounded-full bg-white/70 border border-white shadow-xs">
-                            {isAr ? "يعتمد الحساب فوراً" : "Approves account at once"}
-                          </span>
-                        </div>
-                        <div className="relative group">
-                          <KeyRound strokeWidth={2.5} className={`absolute ${isAr ? 'right-3.5' : 'left-3.5'} top-2.5 h-4.5 w-4.5 text-slate-950 group-focus-within:text-black transition-colors`} />
-                          <Input
-                            id="regInviteCode"
-                            value={regInviteCode}
-                            onChange={(e) => setRegInviteCode(e.target.value)}
-                            className={`${isAr ? 'pr-11 pl-4 text-right' : 'pl-11 pr-4 text-left'} h-10 text-slate-900 placeholder:text-slate-500 font-medium transition-all rounded-xl border focus-within:ring-2 focus-within:ring-slate-900/15`}
-                            style={{
-                              /* From https://css.glass */
-                              background: 'rgba(255, 255, 255, 0.47)',
-                              borderRadius: '12px',
-                              backdropFilter: 'blur(20px)',
-                              WebkitBackdropFilter: 'blur(20px)',
-                              border: '1px solid rgba(255, 255, 255, 0.96)',
-                              boxShadow: '0 2px 10px rgba(0, 0, 0, 0.05)',
-                            }}
-                            placeholder={isAr ? "رمز الدعوة أو التجاوز إن كان متوفراً لديك" : "Invite or bypass code if available"}
-                            disabled={loading}
-                            dir={isAr ? "rtl" : "ltr"}
-                          />
-                        </div>
-                      </div>
+                      )}
 
                       <AnimatePresence mode="wait">
                         {error && (
@@ -1236,12 +1102,12 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
                           {loading ? (
                             <div className="flex items-center gap-2">
                               <div className="w-4 h-4 border-2 border-slate-900/30 border-t-slate-900 rounded-full animate-spin" />
-                              <span>{isAr ? "جارٍ الإرسال..." : "Submitting..."}</span>
+                              <span>{isAr ? "جارٍ الإنشاء..." : "Creating..."}</span>
                             </div>
                           ) : (
                             <div className="flex items-center gap-2">
                               <ShinyText
-                                text={isAr ? "إرسال طلب الانضمام" : "Submit Access Request"}
+                                text={isAr ? "إنشاء الحساب" : "CREATE ACCOUNT"}
                                 color="#020617"
                                 shineColor="#64748b"
                                 speed={3}
@@ -1256,6 +1122,21 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
                       )}
                     </AnimatePresence>
                   </motion.div>
+
+                  {readerOnly && !lanyardPass && (
+                    <div className="mt-4 p-3.5 rounded-xl bg-white/80 border border-white text-slate-900 text-[12.5px] leading-relaxed" role="status" data-testid="reader-only">
+                      <p className="m-0 font-bold">{isAr ? "أنت داخل حسابك في الفهرس." : "You are signed in to the catalogue."}</p>
+                      <p className="m-0 mt-1 text-slate-700">
+                        {isAr ? "هذا حساب قارئ، وليس له صلاحية التحرير. للفهرسة في المحرر اطلب الصلاحية من مشرف Moon." : "This is a reader account; it cannot edit. To catalogue in the editor, ask the Moon administrator for access."}
+                      </p>
+                      <button type="button" className="mt-2 text-[12px] font-bold underline underline-offset-4 cursor-pointer" onClick={() => { signOutEverywhere().then(() => setReaderOnly(false)); }}>
+                        {isAr ? "خروج" : "Sign out"}
+                      </button>
+                    </div>
+                  )}
+                  <div className="mt-4">
+                    <GoToCatalogue isAr={isAr} />
+                  </div>
 
                   <div className="mt-5 pt-3.5 border-t border-slate-900/10 flex items-center justify-between text-[10.5px] text-slate-500 tracking-wider">
                     <span className="font-semibold text-slate-700">BIBFRAME 3.0.1</span>
@@ -1339,6 +1220,43 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
           />
         )}
       </AnimatePresence>
+    </div>
+  );
+}
+
+/** One input of the sign-up form, in the sign-in screen's glass style. */
+function GlassField({ id, icon: Icon, label, value, onChange, placeholder, disabled, isAr, type = 'text', autoComplete, ltr, dirAuto, required }: {
+  id: string; icon: LucideIcon; label: string; value: string;
+  onChange: (v: string) => void; placeholder?: string; disabled?: boolean; isAr: boolean; type?: string;
+  autoComplete?: string; ltr?: boolean; dirAuto?: boolean; required?: boolean;
+}) {
+  const dir = ltr ? 'ltr' : dirAuto ? 'auto' : isAr ? 'rtl' : 'ltr';
+  return (
+    <div className="space-y-1">
+      <Label className="text-slate-800 text-[10.5px] font-bold block" htmlFor={id}>{label}</Label>
+      <div className="relative group">
+        <Icon strokeWidth={2.5} className={`absolute ${isAr ? 'right-3.5' : 'left-3.5'} top-2.5 h-4.5 w-4.5 text-slate-950 group-focus-within:text-black transition-colors pointer-events-none`} />
+        <Input
+          id={id}
+          type={type}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className={`${isAr ? 'pr-11 pl-4' : 'pl-11 pr-4'} ${ltr ? 'text-left' : isAr ? 'text-right' : 'text-left'} h-10 text-slate-900 placeholder:text-slate-500 font-medium transition-all rounded-xl border focus-within:ring-2 focus-within:ring-slate-900/15`}
+          style={{
+            background: 'rgba(255, 255, 255, 0.47)',
+            borderRadius: '12px',
+            backdropFilter: 'blur(20px)',
+            WebkitBackdropFilter: 'blur(20px)',
+            border: '1px solid rgba(255, 255, 255, 0.96)',
+            boxShadow: '0 2px 10px rgba(0, 0, 0, 0.05)',
+          }}
+          placeholder={placeholder}
+          disabled={disabled}
+          dir={dir}
+          autoComplete={autoComplete}
+          required={required}
+        />
+      </div>
     </div>
   );
 }

@@ -27,7 +27,7 @@ export function getAvatar(username: string): Promise<string | null> {
 }
 
 /** Crops the picture to a centred square and shrinks it to 128×128. */
-function shrink(file: File): Promise<string> {
+export function shrink(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
