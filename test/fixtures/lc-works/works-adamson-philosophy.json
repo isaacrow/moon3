@@ -1,0 +1,223 @@
+{
+ "q": "adamson philosophy in islamic*",
+ "count": 5,
+ "pagesize": 10,
+ "start": 1,
+ "sortmethod": "rank",
+ "searchtype": "keyword",
+ "directory": "/resources/works/",
+ "hits": [
+  {
+   "suggestLabel": "Adamson, Peter, 1972-. The heirs of Avicenna : philosophy in the Islamic East, 12-13th centuries : logic and epistemology",
+   "uri": "http://id.loc.gov/resources/works/23987798",
+   "aLabel": "Adamson, Peter, 1972-. The heirs of Avicenna : philosophy in the Islamic East, 12-13th centuries : logic and epistemology",
+   "vLabel": "",
+   "sLabel": "",
+   "code": "",
+   "token": "23987798",
+   "rank": "5212",
+   "more": {
+    "aaps": [
+     "Adamson, Peter, 1972-. The heirs of Avicenna : philosophy in the Islamic East, 12-13th centuries : logic and epistemology"
+    ],
+    "varianttitles": [],
+    "contributors": [
+     "Adamson, Peter, 1972-",
+     "Benevich, Fedor",
+     "Klinger, Dustin D., 1989-"
+    ],
+    "rdftypes": [
+     "Work",
+     "Text",
+     "Monograph"
+    ],
+    "collections": [],
+    "languages": [
+     "mlang:eng"
+    ],
+    "pubdates": [
+     "2025"
+    ],
+    "identifiers": [
+     "2024061248"
+    ],
+    "lcc": "",
+    "subjects": [
+     "Avicenna, 980-1037",
+     "Knowledge, Theory of (Islam)",
+     "Islamic philosophy",
+     "Language and languages--Philosophy"
+    ],
+    "instance": "http://id.loc.gov/resources/instances/23987798",
+    "lastmods": [
+     "2026-07-21"
+    ]
+   }
+  },
+  {
+   "suggestLabel": "Adamson, Peter, 1972-. Philosophy in the Islamic world : a very short introduction",
+   "uri": "http://id.loc.gov/resources/works/18552090",
+   "aLabel": "Adamson, Peter, 1972-. Philosophy in the Islamic world : a very short introduction",
+   "vLabel": "",
+   "sLabel": "",
+   "code": "",
+   "token": "18552090",
+   "rank": "5179",
+   "more": {
+    "aaps": [
+     "Adamson, Peter, 1972-. Philosophy in the Islamic world : a very short introduction"
+    ],
+    "varianttitles": [],
+    "contributors": [
+     "Adamson, Peter, 1972-"
+    ],
+    "rdftypes": [
+     "Work",
+     "Text",
+     "Monograph"
+    ],
+    "collections": [],
+    "languages": [
+     "mlang:eng"
+    ],
+    "pubdates": [
+     "2015"
+    ],
+    "identifiers": [
+     "2015937779"
+    ],
+    "lcc": "",
+    "subjects": [
+     "Islamic philosophy"
+    ],
+    "instance": "http://id.loc.gov/resources/instances/18552090",
+    "lastmods": [
+     "2017-11-21"
+    ]
+   }
+  },
+  {
+   "suggestLabel": "Philosophy and jurisprudence in the Islamic world",
+   "uri": "http://id.loc.gov/resources/works/20933316",
+   "aLabel": "Philosophy and jurisprudence in the Islamic world",
+   "vLabel": "",
+   "sLabel": "",
+   "code": "",
+   "token": "20933316",
+   "rank": "4864",
+   "more": {
+    "aaps": [
+     "Philosophy and jurisprudence in the Islamic world"
+    ],
+    "varianttitles": [],
+    "contributors": [
+     "Adamson, Peter, 1972-"
+    ],
+    "rdftypes": [
+     "Work",
+     "Text",
+     "Monograph"
+    ],
+    "collections": [],
+    "languages": [
+     "mlang:eng"
+    ],
+    "pubdates": [
+     "2019"
+    ],
+    "lcc": "",
+    "subjects": [
+     "Islamic philosophy",
+     "Islam and philosophy",
+     "Islamic law"
+    ],
+    "instance": "http://id.loc.gov/resources/instances/20933316",
+    "lastmods": [
+     "2021-05-06"
+    ]
+   }
+  },
+  {
+   "suggestLabel": "Philosophy in the Islamic world : volume 4-2: 19th-20th centuries Turkiye, Iran, and South-Asia",
+   "uri": "http://id.loc.gov/resources/works/in00024776390",
+   "aLabel": "Philosophy in the Islamic world : volume 4-2: 19th-20th centuries Turkiye, Iran, and South-Asia",
+   "vLabel": "",
+   "sLabel": "",
+   "code": "",
+   "token": "in00024776390",
+   "rank": "4864",
+   "more": {
+    "aaps": [
+     "Philosophy in the Islamic world : volume 4-2: 19th-20th centuries Turkiye, Iran, and South-Asia"
+    ],
+    "varianttitles": [],
+    "contributors": [
+     "von Kügelgen, Anke",
+     "Adamson, Peter",
+     "Goldbloom, Gwendolin"
+    ],
+    "rdftypes": [
+     "Work",
+     "Text",
+     "Monograph"
+    ],
+    "collections": [],
+    "languages": [
+     "mlang:eng"
+    ],
+    "pubdates": [
+     "2026"
+    ],
+    "identifiers": [
+     "2026944804"
+    ],
+    "instance": "http://id.loc.gov/resources/instances/in00024776390",
+    "lastmods": [
+     "2026-06-16"
+    ]
+   }
+  },
+  {
+   "suggestLabel": "Adamson, Peter, 1972-. Philosophy in the Islamic world",
+   "uri": "http://id.loc.gov/resources/works/20639512",
+   "aLabel": "Adamson, Peter, 1972-. Philosophy in the Islamic world",
+   "vLabel": "",
+   "sLabel": "",
+   "code": "",
+   "token": "20639512",
+   "rank": "3884",
+   "more": {
+    "aaps": [
+     "Adamson, Peter, 1972-. Philosophy in the Islamic world"
+    ],
+    "varianttitles": [],
+    "contributors": [
+     "Adamson, Peter, 1972-"
+    ],
+    "rdftypes": [
+     "Work",
+     "Text",
+     "Monograph"
+    ],
+    "collections": [],
+    "genres": [
+     "History"
+    ],
+    "languages": [
+     "mlang:eng"
+    ],
+    "pubdates": [
+     "2018"
+    ],
+    "lcc": "",
+    "subjects": [
+     "Islamic philosophy--History"
+    ],
+    "instance": "http://id.loc.gov/resources/instances/20639512",
+    "lastmods": [
+     "2020-01-13"
+    ]
+   }
+  }
+ ]
+}

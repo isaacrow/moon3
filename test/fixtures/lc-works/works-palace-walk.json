@@ -1,0 +1,385 @@
+{
+ "q": "palace walk*",
+ "count": 9,
+ "pagesize": 10,
+ "start": 1,
+ "sortmethod": "rank",
+ "searchtype": "keyword",
+ "directory": "/resources/works/",
+ "hits": [
+  {
+   "suggestLabel": "Hampton Court Palace, Middlesex. Wren's East Front from the Broad Walk",
+   "uri": "http://id.loc.gov/resources/works/in00024379499",
+   "aLabel": "Hampton Court Palace, Middlesex. Wren's East Front from the Broad Walk",
+   "vLabel": "",
+   "sLabel": "",
+   "code": "",
+   "token": "in00024379499",
+   "rank": "8363",
+   "more": {
+    "aaps": [
+     "Hampton Court Palace, Middlesex. Wren's East Front from the Broad Walk"
+    ],
+    "varianttitles": [],
+    "rdftypes": [
+     "Work",
+     "StillImage",
+     "Monograph"
+    ],
+    "collections": [],
+    "genres": [
+     "graphic"
+    ],
+    "languages": [
+     "mlang:eng"
+    ],
+    "pubdates": [
+     "1940~/1960~"
+    ],
+    "instance": "http://id.loc.gov/resources/instances/in00024379499",
+    "lastmods": [
+     "2025-09-25"
+    ]
+   }
+  },
+  {
+   "suggestLabel": "Sándor, Tibor. A walk in the library palace",
+   "uri": "http://id.loc.gov/resources/works/23855492",
+   "aLabel": "Sándor, Tibor. A walk in the library palace",
+   "vLabel": "",
+   "sLabel": "",
+   "code": "",
+   "token": "23855492",
+   "rank": "6660",
+   "more": {
+    "aaps": [
+     "Sándor, Tibor. A walk in the library palace"
+    ],
+    "varianttitles": [],
+    "contributors": [
+     "Sándor, Tibor",
+     "Nagy, Piroska"
+    ],
+    "rdftypes": [
+     "Work",
+     "Text",
+     "Monograph"
+    ],
+    "collections": [],
+    "languages": [
+     "English"
+    ],
+    "pubdates": [
+     "2017"
+    ],
+    "identifiers": [
+     "2024387718"
+    ],
+    "notes": [
+     "Has English translations.",
+     "040 $aDLC$beng$erda$cDLC$dDLC$dDLC-MRC"
+    ],
+    "subjects": [
+     "Fővárosi Szabó Ervin Könyvtár",
+     "Library architecture"
+    ],
+    "instance": "http://id.loc.gov/resources/instances/23855492",
+    "lastmods": [
+     "2025-08-08"
+    ]
+   }
+  },
+  {
+   "suggestLabel": "Folia/LegindKort (Firm). Kings and people--a historic walk through Copenhagen : see the sights and feel the pulse of the city ... Christiansborg Palace",
+   "uri": "http://id.loc.gov/resources/works/12391893",
+   "aLabel": "Folia/LegindKort (Firm). Kings and people--a historic walk through Copenhagen : see the sights and feel the pulse of the city ... Christiansborg Palace",
+   "vLabel": "",
+   "sLabel": "",
+   "code": "",
+   "token": "12391893",
+   "rank": "6447",
+   "more": {
+    "aaps": [
+     "Folia/LegindKort (Firm). Kings and people--a historic walk through Copenhagen : see the sights and feel the pulse of the city ... Christiansborg Palace"
+    ],
+    "varianttitles": [],
+    "contributors": [
+     "Folia/LegindKort (Firm)"
+    ],
+    "rdftypes": [
+     "Work",
+     "Cartography",
+     "Monograph"
+    ],
+    "collections": [],
+    "genres": [
+     "Tourist maps"
+    ],
+    "languages": [
+     "mlang:eng"
+    ],
+    "pubdates": [
+     "1996"
+    ],
+    "identifiers": [
+     "2001621452"
+    ],
+    "lcc": "",
+    "subjects": [
+     "Central business districts--Denmark--Copenhagen",
+     "Historic sites--Denmark--Copenhagen",
+     "Copenhagen (Denmark)"
+    ],
+    "instance": "http://id.loc.gov/resources/instances/12391893",
+    "lastmods": [
+     "2017-05-22"
+    ]
+   }
+  },
+  {
+   "suggestLabel": "Maḥfūẓ, Najīb, 1911-2006. Palace walk",
+   "uri": "http://id.loc.gov/resources/works/17340887",
+   "aLabel": "Maḥfūẓ, Najīb, 1911-2006. Palace walk",
+   "vLabel": "",
+   "sLabel": "",
+   "code": "",
+   "token": "17340887",
+   "rank": "6447",
+   "more": {
+    "aaps": [
+     "Maḥfūẓ, Najīb, 1911-2006. Palace walk"
+    ],
+    "varianttitles": [],
+    "contributors": [
+     "Maḥfūẓ, Najīb, 1911-2006",
+     "Hutchins, William M.",
+     "Kenny, Olive E."
+    ],
+    "rdftypes": [
+     "Work",
+     "Text",
+     "Monograph"
+    ],
+    "collections": [],
+    "genres": [
+     "Fiction"
+    ],
+    "languages": [
+     "mlang:eng"
+    ],
+    "pubdates": [
+     "2011"
+    ],
+    "identifiers": [
+     "2012374297"
+    ],
+    "lcc": "",
+    "notes": [
+     "040 $aDLC$cDLC$dDLC"
+    ],
+    "subjects": [
+     "Cairo (Egypt)"
+    ],
+    "instance": "http://id.loc.gov/resources/instances/17340887",
+    "lastmods": [
+     "2012-09-14"
+    ]
+   }
+  },
+  {
+   "suggestLabel": "Maḥfūẓ, Najīb, 1911-2006. Palace walk",
+   "uri": "http://id.loc.gov/resources/works/564283",
+   "aLabel": "Maḥfūẓ, Najīb, 1911-2006. Palace walk",
+   "vLabel": "",
+   "sLabel": "",
+   "code": "",
+   "token": "564283",
+   "rank": "6447",
+   "more": {
+    "aaps": [
+     "Maḥfūẓ, Najīb, 1911-2006. Palace walk"
+    ],
+    "varianttitles": [],
+    "contributors": [
+     "Maḥfūẓ, Najīb, 1911-2006"
+    ],
+    "rdftypes": [
+     "Work",
+     "Text",
+     "Monograph"
+    ],
+    "collections": [],
+    "genres": [
+     "Fiction"
+    ],
+    "languages": [
+     "mlang:eng"
+    ],
+    "pubdates": [
+     "1990"
+    ],
+    "lcc": "",
+    "notes": [
+     "040 $aDLC$cDLC$dDLC"
+    ],
+    "instance": "http://id.loc.gov/resources/instances/564283",
+    "lastmods": [
+     "2006-08-30"
+    ]
+   }
+  },
+  {
+   "suggestLabel": "Maḥfūẓ, Najīb, 1911-2006. Palace walk",
+   "uri": "http://id.loc.gov/resources/works/2484869",
+   "aLabel": "Maḥfūẓ, Najīb, 1911-2006. Palace walk",
+   "vLabel": "",
+   "sLabel": "",
+   "code": "",
+   "token": "2484869",
+   "rank": "6447",
+   "more": {
+    "aaps": [
+     "Maḥfūẓ, Najīb, 1911-2006. Palace walk"
+    ],
+    "varianttitles": [],
+    "contributors": [
+     "Maḥfūẓ, Najīb, 1911-2006"
+    ],
+    "rdftypes": [
+     "Work",
+     "Text",
+     "Monograph"
+    ],
+    "collections": [],
+    "genres": [
+     "Fiction"
+    ],
+    "languages": [
+     "mlang:eng"
+    ],
+    "pubdates": [
+     "1989"
+    ],
+    "lcc": "",
+    "notes": [
+     "040 $aWWs$cWWs$dTxU$dDLC"
+    ],
+    "instance": "http://id.loc.gov/resources/instances/2484869",
+    "lastmods": [
+     "2015-12-24"
+    ]
+   }
+  },
+  {
+   "suggestLabel": "Hampton Court Palace, Centre walk, East Front",
+   "uri": "http://id.loc.gov/resources/works/in00024380833",
+   "aLabel": "Hampton Court Palace, Centre walk, East Front",
+   "vLabel": "",
+   "sLabel": "",
+   "code": "",
+   "token": "in00024380833",
+   "rank": "6447",
+   "more": {
+    "aaps": [
+     "Hampton Court Palace, Centre walk, East Front"
+    ],
+    "varianttitles": [],
+    "rdftypes": [
+     "Work",
+     "StillImage",
+     "Monograph"
+    ],
+    "collections": [],
+    "genres": [
+     "graphic"
+    ],
+    "languages": [
+     "mlang:eng"
+    ],
+    "pubdates": [
+     "1895~/1932~"
+    ],
+    "instance": "http://id.loc.gov/resources/instances/in00024380833",
+    "lastmods": [
+     "2025-09-25"
+    ]
+   }
+  },
+  {
+   "suggestLabel": "Hampton Court Palace, South Front from Cradle Walk",
+   "uri": "http://id.loc.gov/resources/works/in00024380753",
+   "aLabel": "Hampton Court Palace, South Front from Cradle Walk",
+   "vLabel": "",
+   "sLabel": "",
+   "code": "",
+   "token": "in00024380753",
+   "rank": "6333",
+   "more": {
+    "aaps": [
+     "Hampton Court Palace, South Front from Cradle Walk"
+    ],
+    "varianttitles": [],
+    "rdftypes": [
+     "Work",
+     "StillImage",
+     "Monograph"
+    ],
+    "collections": [],
+    "genres": [
+     "graphic"
+    ],
+    "languages": [
+     "mlang:eng"
+    ],
+    "pubdates": [
+     "1895~/1932~"
+    ],
+    "instance": "http://id.loc.gov/resources/instances/in00024380753",
+    "lastmods": [
+     "2025-09-25"
+    ]
+   }
+  },
+  {
+   "suggestLabel": "Kandell, Alice S. [Palden Thondup Namgyal, King of Sikkim, and Hope Cooke, Queen of Sikkim, in brocaded dress, walking to the Tsuklakhang Main Temple (Palace Temple) during the King's birthday celebration, Gangtok, Sikkim]",
+   "uri": "http://id.loc.gov/resources/works/16676162",
+   "aLabel": "Kandell, Alice S. [Palden Thondup Namgyal, King of Sikkim, and Hope Cooke, Queen of Sikkim, in brocaded dress, walking to the Tsuklakhang Main Temple (Palace Temple) during the King's birthday celebration, Gangtok, Sikkim]",
+   "vLabel": "",
+   "sLabel": "",
+   "code": "",
+   "token": "16676162",
+   "rank": "5155",
+   "more": {
+    "aaps": [
+     "Kandell, Alice S. [Palden Thondup Namgyal, King of Sikkim, and Hope Cooke, Queen of Sikkim, in brocaded dress, walking to the Tsuklakhang Main Temple (Palace Temple) during the King's birthday celebration, Gangtok, Sikkim]"
+    ],
+    "varianttitles": [],
+    "contributors": [
+     "Kandell, Alice S."
+    ],
+    "rdftypes": [
+     "Work",
+     "StillImage",
+     "Monograph"
+    ],
+    "collections": [],
+    "genres": [
+     "graphic"
+    ],
+    "languages": [
+     "English"
+    ],
+    "identifiers": [
+     "2011646314"
+    ],
+    "subjects": [
+     "Cooke, Hope, 1940-"
+    ],
+    "instance": "http://id.loc.gov/resources/instances/16676162",
+    "lastmods": [
+     "2015-06-09"
+    ]
+   }
+  }
+ ]
+}

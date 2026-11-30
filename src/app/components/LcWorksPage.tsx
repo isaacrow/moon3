@@ -2,22 +2,22 @@
  * Link works to LC (/lc-works/, plan step A3): each record's work beside its best candidates among the Library of
  * Congress's Works and Hubs (lcWorks.tsx scores them: contributors above titles), and a person decides: link this
  * one, not this one, or "not in LC". Nothing is linked without a person. Records not yet linked come first.
+ * "In a batch" (LcBatchReview.tsx) shows every suggestion at once, best first. LC's search does not answer Moon's
+ * server, so this browser asks LC (lcSuggest.ts) and the server scores what LC gives.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { Link2, Check, X, Ban, ExternalLink, ShieldAlert, Search, Loader2 } from 'lucide-react';
+import { Link2, Check, X, Ban, ExternalLink, ShieldAlert, Search, Loader2, RefreshCw, ListChecks, List } from 'lucide-react';
 import { moonFetch } from '../utils/moonApi';
 import { glass, input, dark, light } from './CirculationDesk';
+import { askLc, scoreOnServer } from '../utils/lcSuggest';
+import { LcBatchReview } from './LcBatchReview';
+import { REASONS } from './lcReasons';
 
 interface Row { id: string; title: string; status: string; linked: string[]; decision: { rejected: string[]; noMatch?: { by: string; at: string }; checkedAt?: string } }
 interface Cand { uri: string; kind: 'work' | 'hub'; label: string; titles: string[]; contributors: string[]; languages: string[]; dates: string[]; score: number; reasons: string[] }
-interface Detail { id: string; title: string; facts: { titles: string[]; contributors: string[]; language?: string; year?: number; linked: string[] }; candidates: Cand[]; lcDown?: boolean }
+interface Detail { id: string; title: string; facts: { titles: string[]; contributors: string[]; language?: string; year?: number; linked: string[] }; searches: string[]; candidates: Cand[]; askedAt?: string | null; lcDown?: boolean }
 
-const REASONS: Record<string, [string, string]> = {
-  'same LCCN': ['same LCCN', 'رقم LCCN نفسه'], title: ['title', 'العنوان'], 'title in part': ['title in part', 'جزء من العنوان'],
-  contributor: ['contributor', 'المؤلف'], 'contributor in part': ['contributor in part', 'جزء من اسم المؤلف'], 'other contributor': ['another contributor', 'مؤلف آخر'],
-  language: ['language', 'اللغة'], year: ['year', 'السنة'], 'other language': ['another language', 'لغة أخرى'], selections: ['selections', 'مختارات'],
-};
 
 export function LcWorksPage({ isAr, onOpenRecord }: { isAr: boolean; onOpenRecord?: (id: string) => void }) {
   const [rows, setRows] = useState<Row[] | null>(null);
@@ -27,6 +27,7 @@ export function LcWorksPage({ isAr, onOpenRecord }: { isAr: boolean; onOpenRecor
   const [current, setCurrent] = useState<string | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [loading, setLoading] = useState(false);
+  const [mode, setMode] = useState<'one' | 'batch'>('one');
   const L = (en: string, ar: string) => (isAr ? ar : en);
 
   const load = useCallback(() => {
@@ -38,12 +39,19 @@ export function LcWorksPage({ isAr, onOpenRecord }: { isAr: boolean; onOpenRecor
   }, []);
   useEffect(load, [load]);
 
-  const open = async (id: string) => {
-    setCurrent(id); setDetail(null); setLoading(true);
+  /** The record from the server; LC asked from this browser when nothing was kept for it yet, or `again`. */
+  const open = async (id: string, again = false) => {
+    setCurrent(id); if (!again) setDetail(null); setLoading(true);
     const r = await moonFetch<any>(`/lc-works/${encodeURIComponent(id)}`);
+    if (!r.ok) { setLoading(false); toast.error(r.data?.error || L('The record could not be read', 'تعذرت قراءة التسجيلة')); return; }
+    let d: Detail = r.data;
+    if (again || !d.askedAt) {
+      const got = await askLc(d.searches);
+      if (got.down) d = { ...d, lcDown: true };
+      else d = { ...d, candidates: (await scoreOnServer([{ id, candidates: got.candidates }]).catch(() => new Map())).get(id) as Cand[] || [], askedAt: new Date().toISOString() };
+    }
     setLoading(false);
-    if (!r.ok) { toast.error(r.data?.error || L('LC could not be searched just now', 'تعذر البحث في مكتبة الكونغرس الآن')); return; }
-    setDetail(r.data);
+    setDetail(d);
   };
 
   const decide = async (body: Record<string, unknown>, done: string) => {
@@ -75,8 +83,28 @@ export function LcWorksPage({ isAr, onOpenRecord }: { isAr: boolean; onOpenRecor
     );
   }
 
+  const modes = (
+    <div className="flex gap-1 mb-3" role="tablist">
+      {([['one', L('One at a time', 'واحدًا واحدًا'), List], ['batch', L('In a batch', 'دفعة واحدة'), ListChecks]] as const).map(([k, label, Icon]) => (
+        <button key={k} role="tab" aria-selected={mode === k} onClick={() => setMode(k)} className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-bold border cursor-pointer ${mode === k ? 'bg-slate-900 text-white border-slate-900' : 'bg-white/70 text-slate-700 border-slate-300'}`}>
+          <Icon className="h-4 w-4" />{label}
+        </button>
+      ))}
+    </div>
+  );
+  if (mode === 'batch') {
+    return (
+      <div className="max-w-7xl mx-auto px-3 md:px-6 py-4" dir={isAr ? 'rtl' : 'ltr'}>
+        {modes}
+        <LcBatchReview isAr={isAr} onOpenRecord={onOpenRecord} onLinked={load} />
+      </div>
+    );
+  }
+
   return (
-    <div className="max-w-7xl mx-auto px-3 md:px-6 py-4 grid gap-4 lg:grid-cols-[340px_1fr]" dir={isAr ? 'rtl' : 'ltr'}>
+    <div className="max-w-7xl mx-auto px-3 md:px-6 py-4" dir={isAr ? 'rtl' : 'ltr'}>
+    {modes}
+    <div className="grid gap-4 lg:grid-cols-[340px_1fr]">
       <aside className="p-3 h-fit moon-enter" style={glass}>
         <h2 className="font-bold text-slate-900 flex items-center gap-1.5"><Link2 className="h-4 w-4" />{L('Link works to LC', 'ربط الأعمال بمكتبة الكونغرس')}</h2>
         <p className="text-xs text-slate-600 mt-1">
@@ -118,7 +146,10 @@ export function LcWorksPage({ isAr, onOpenRecord }: { isAr: boolean; onOpenRecor
               <>
                 <div className="flex flex-wrap items-baseline gap-2 justify-between">
                   <h3 className="font-bold text-slate-900 text-lg" dir="auto">{detail.title}</h3>
-                  {onOpenRecord && <button className="text-xs underline cursor-pointer" onClick={() => onOpenRecord(detail.id)}>{L('Open the record', 'افتح التسجيلة')}</button>}
+                  <span className="flex gap-3">
+                    <button className="text-xs underline cursor-pointer inline-flex items-center gap-1" onClick={() => open(detail.id, true)}><RefreshCw className="h-3 w-3" />{L('Ask LC again', 'اسأل مكتبة الكونغرس من جديد')}</button>
+                    {onOpenRecord && <button className="text-xs underline cursor-pointer" onClick={() => onOpenRecord(detail.id)}>{L('Open the record', 'افتح التسجيلة')}</button>}
+                  </span>
                 </div>
                 <p className="text-xs text-slate-700 mt-1" dir="auto">
                   {[detail.facts.contributors.slice(0, 2).join(' · '), detail.facts.language, detail.facts.year].filter(Boolean).join(' · ')}
@@ -141,7 +172,7 @@ export function LcWorksPage({ isAr, onOpenRecord }: { isAr: boolean; onOpenRecor
                           <a href={c.uri} target="_blank" rel="noopener" className="font-bold text-slate-900 hover:underline inline-flex items-center gap-1" dir="auto">{c.label}<ExternalLink className="h-3 w-3 opacity-60" /></a>
                           <div className="text-xs text-slate-600" dir="auto">{[c.languages.join(', '), c.dates.slice(0, 2).join(', ')].filter(Boolean).join(' · ')}</div>
                           <div className="flex flex-wrap gap-1 mt-1">
-                            {c.reasons.map((r) => <span key={r} className={`text-[11px] px-2 rounded-full ${/other|selections/.test(r) ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-900'}`}>{REASONS[r]?.[isAr ? 1 : 0] || r}</span>)}
+                            {c.reasons.map((r) => <span key={r} className={`text-[11px] px-2 rounded-full ${/other|selections|only/.test(r) ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-900'}`}>{REASONS[r]?.[isAr ? 1 : 0] || r}</span>)}
                           </div>
                         </div>
                         <div className="flex flex-col gap-1">
@@ -159,6 +190,7 @@ export function LcWorksPage({ isAr, onOpenRecord }: { isAr: boolean; onOpenRecor
           </section>
         )}
       </main>
+    </div>
     </div>
   );
 }
