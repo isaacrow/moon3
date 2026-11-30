@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, ReactNode, useCallback, useRef } from 'react';
 import { moonFetch } from '../utils/moonApi';
+import { onAccountChange, signOutEverywhere } from '../utils/oneAccount';
 
 /** The roles the Super Admin can give an account. "manuscripts" opens the manuscripts catalogue (/manuscripts/). */
 export type AccountRole = 'tester' | 'cataloger' | 'reviewer' | 'manuscripts';
@@ -186,6 +187,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Offline: keep the cached session; server calls will re-check later.
       });
   }, [applySession, clearSession]);
+
+  // One account for the catalogue and Moon Studio: a sign-in or sign-out on the other page (or another tab, or the
+  // one sign-in screen) shows here at once.
+  useEffect(() => onAccountChange(() => {
+    const stored = readStoredSession();
+    if (!stored) {
+      setIsAuthenticated(false);
+      setUsername(null);
+      setUser(null);
+      setAccessToken(null);
+      setUsers([]);
+      return;
+    }
+    applySession(
+      { username: stored.username, email: stored.email, institution: stored.institution, role: stored.role, status: 'approved', registeredAt: '' },
+      stored.sessionToken
+    );
+  }), [applySession]);
 
   const adminToken = useCallback(
     () => (isSuperAdmin ? accessToken : null) || unlockedAdminToken.current,
@@ -398,12 +417,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  // Signing out ends both sessions, Moon Studio's and the catalogue's: it is one account.
   const logout = () => {
-    const token = accessToken;
-    if (token) {
-      moonFetch('/api/accounts/logout', { body: {}, sessionToken: token }).catch(() => {});
-    }
     unlockedAdminToken.current = null;
+    signOutEverywhere().catch(() => {});
     clearSession();
   };
 

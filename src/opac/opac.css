@@ -598,3 +598,34 @@ details.panel[open] > :not(summary) { animation: rise 0.35s var(--ease-out) both
   .glass { border: 1px solid #ddd !important; }
   a { color: #000 !important; text-decoration: none !important; }
 }
+
+/* The signed-in account in the header (AccountMenu.tsx): photo or initials, the ID, and its menu. */
+.acct { position: relative; }
+.acct-btn {
+  height: 44px; padding: 0 10px 0 5px; padding-inline: 5px 10px; border-radius: 22px; display: inline-flex; align-items: center; gap: 8px;
+  background: rgba(255, 255, 255, 0.55); border: 1px solid rgba(255, 255, 255, 1); color: var(--ink); font-size: 14px; font-weight: 600;
+  max-width: 220px;
+}
+.acct-btn:hover { background: rgba(255, 255, 255, 0.9); }
+.acct-avatar { display: inline-block; flex: none; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px #fff; }
+.acct-initials { display: inline-grid; place-items: center; background: var(--black); color: #fff; font-weight: 700; line-height: 1; }
+.acct-id { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: plaintext; }
+.acct-menu {
+  position: absolute; top: calc(100% + 8px); inset-inline-end: 0; z-index: 60; width: 260px; max-width: calc(100vw - 32px);
+  padding: 8px; display: flex; flex-direction: column; gap: 2px; background: rgba(255, 255, 255, 0.94);
+}
+.acct-menu > button, .acct-menu > a {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 12px; border: 0; border-radius: 10px;
+  background: none; color: var(--ink); font: inherit; font-size: 15px; text-align: start; text-decoration: none;
+}
+.acct-menu > button:hover, .acct-menu > a:hover, .acct-menu > button:focus-visible, .acct-menu > a:focus-visible { background: rgba(0, 0, 0, 0.06); }
+.acct-who { display: flex; gap: 10px; align-items: center; padding: 8px 10px 12px; border-bottom: 1px solid rgba(0, 0, 0, 0.08); margin-bottom: 4px; }
+.acct-who b, .acct-who span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-who span { font-size: 13px; }
+.acct-menu.glass { background: rgba(255, 255, 255, 0.98); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18); }
+.acct-photo { display: flex; gap: 12px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .acct-btn { height: 40px; max-width: 120px; gap: 6px; padding-inline: 3px 8px; }
+  .acct-caret, .acct-id-word { display: none; }
+  .acct-btn .acct-avatar { width: 32px !important; height: 32px !important; }
+}

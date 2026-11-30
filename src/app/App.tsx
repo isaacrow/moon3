@@ -7,6 +7,7 @@ import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { useThemeSafe } from './hooks/useThemeSafe';
 import { BIBFRAMEWork, BIBFRAMEInstance, BIBFRAMERecord } from './types/bibframe';
 import { LoginPage } from './components/LoginPage';
+import { safeReturn } from './utils/oneAccount';
 import { TopNavBar } from './components/TopNavBar';
 import { SECTIONS, SectionPage, SectionPath, runTask, sectionById, type SectionId, type Task } from './components/StudioSections';
 import { toast } from 'sonner';
@@ -517,6 +518,12 @@ function AppContent({
 }) {
   const { isAuthenticated } = useAuth();
   const { darkMode, setDarkMode } = useThemeSafe();
+
+  // Signed in already and sent here from the catalogue's sign-in link: straight back to the page they came from.
+  const backTo = isAuthenticated ? safeReturn(new URLSearchParams(window.location.search).get('return'), window.location.origin) : null;
+  useEffect(() => {
+    if (backTo && !backTo.startsWith('/moon/')) window.location.replace(backTo);
+  }, [backTo]);
 
   // Everything except the public OPAC (routed in main.tsx) needs a signed-in user.
   if (!isAuthenticated) {
