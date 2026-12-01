@@ -1923,6 +1923,19 @@ app.get("/make-server-49c0e13c/resource/:kind/:id", async (c) => {
     }
     const found = await recordStore.findPublishedByUri(uri);
     if (!found) {
+      // /resource/<kind>/<record id>: pages that lack the stored @id link the record's own id (sample books are
+      // stored as /work/s<isbn> but their id is sample-<isbn>). Forward to the record's real URI for that kind.
+      const byId = await recordStore.getPublishedRecord(id).catch(() => null);
+      const graph: any[] = Array.isArray(byId?.document?.['@graph']) ? byId!.document['@graph'] : [];
+      const typeName = kind.charAt(0).toUpperCase() + kind.slice(1);
+      const own = graph
+        .filter((n) => [].concat(n?.['@type'] ?? []).some((t: any) => String(t).endsWith(typeName)))
+        .map((n) => String(n?.['@id'] || ''))
+        .find((u) => u.startsWith(`${linkedData.BASE_URI}/${kind}/`) && u !== uri);
+      if (own) {
+        const ext = c.req.param('id').slice(id.length);
+        return c.body(null, 301, { Location: `${own}${ext}`, Vary: 'Accept', 'Access-Control-Allow-Origin': '*' });
+      }
       return c.json({ error: 'No published record has this URI', uri }, 404);
     }
     // Who created and approved it, for the admin metadata LC writes (falls back to what the lookup gave).
