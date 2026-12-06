@@ -358,7 +358,7 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
                   height="100vh"
                   interactive={true}
                   shatter={false}
-                  params={{ center: [0.5, 0.5], size: 0.92 }}
+                  params={{ center: [0.72, 0.48], size: 0.94 }}
                   className="w-full h-full"
                 />
               </React.Suspense>
@@ -684,11 +684,20 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
               stiffness: 180,
               delay: showOpeningAnimation ? 0 : 0.1,
             }}
-            className="absolute top-[50%] left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 pointer-events-none max-h-[94vh] overflow-y-auto py-3 px-3 w-full flex justify-center"
-            dir={isAr ? "rtl" : "ltr"}
+            className={`absolute top-[50%] left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 pointer-events-none max-h-[94vh] overflow-y-auto py-3 w-full flex ${
+              wallpaper === 'asteroid'
+                ? 'justify-center lg:justify-start px-3 lg:pl-12 xl:pl-20'
+                : 'justify-center px-3'
+            }`}
+            dir="ltr"
           >
             {/* Outer wrapper */}
-            <div className="relative group/card w-[560px] md:w-[600px] max-w-[95vw]">
+            <motion.div
+              layout
+              transition={{ type: 'spring', damping: 26, stiffness: 220 }}
+              dir={isAr ? "rtl" : "ltr"}
+              className="relative group/card w-[560px] md:w-[600px] max-w-[95vw]"
+            >
               <GlassSurface
                 width="100%"
                 height="auto"
@@ -1187,7 +1196,7 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
                   </div>
                 </CardContent>
               </GlassSurface>
-            </div>
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
