@@ -36,23 +36,15 @@ import {
   Zap,
   Search,
   Library,
-  Moon, Undo2, Download, Users, Code2, ScrollText} from 'lucide-react';
+  Moon, Orbit, Undo2, Download, Users, Code2, ScrollText} from 'lucide-react';
 import moonLogoWhite from '../../assets/white.png';
 import '../../styles/glassmorphism.css';
+import { readAppWallpaper, saveAppWallpaper, nextAppWallpaper, type AppWallpaper } from '../utils/appWallpaper';
+
+const AsteroidBeltPlanet = React.lazy(() => import('./AsteroidBeltPlanet'));
 
 // 3D Spline Scene from Login Screen
 const SPLINE_SCENE_URL = 'https://my.spline.design/3ddesigntextcopycopy-ICjwUjRH9s8O1NCNqRAWjo5g-5OJ/';
-// Shared with Moon Studio's 3D switch, so one choice applies to both.
-const THREE_D_KEY = 'moon_wolf_3d_bg';
-
-function readThreeD(): boolean {
-  try {
-    const stored = localStorage.getItem(THREE_D_KEY);
-    return stored !== null ? stored === 'true' : true;
-  } catch {
-    return true;
-  }
-}
 
 // Glass Panel Level 1 (VisionOS Primary Floating Window)
 const GLASS_STYLE: React.CSSProperties = {
@@ -115,7 +107,7 @@ export function Dashboard({ onNavigate, onLoadRecord }: DashboardProps) {
   const [isQuickActionsFolded, setIsQuickActionsFolded] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showAllRecords, setShowAllRecords] = useState(false);
-  const [show3d, setShow3d] = useState<boolean>(readThreeD);
+  const [wallpaper, setWallpaper] = useState<AppWallpaper>(readAppWallpaper);
   const isAr = (typeof document !== 'undefined' && document.documentElement.dir === 'rtl');
 
   // The Super Admin adds the sample books (real Arabic and English titles with covers) to the catalogue.
@@ -147,10 +139,10 @@ Each is a real edition from Open Library; its author is linked to Wikidata, LC a
     else toast.success(summary);
   };
 
-  const toggle3d = () => {
-    setShow3d(prev => {
-      const next = !prev;
-      try { localStorage.setItem(THREE_D_KEY, String(next)); } catch {}
+  const cycleWallpaper = () => {
+    setWallpaper(prev => {
+      const next = nextAppWallpaper(prev);
+      saveAppWallpaper(next);
       return next;
     });
   };
@@ -384,8 +376,8 @@ Each is a real edition from Open Library; its author is linked to Wikidata, LC a
   return (
     <div className="relative min-h-screen w-full overflow-x-hidden bg-black text-white selection:bg-blue-500/30">
       
-      {/* ===== 1. INTERACTIVE 3D SPLINE SCENE FROM LOGIN SCREEN (can be switched off) ===== */}
-      {show3d ? (
+      {/* ===== 1. INTERACTIVE 3D WALLPAPER (Spline 3D / Asteroid Belt Planet / Off) ===== */}
+      {wallpaper === 'spline' ? (
         <div
           className="fixed inset-0 z-0 overflow-hidden pointer-events-auto"
           style={{ top: '-10%', height: '120%' }}
@@ -404,6 +396,18 @@ Each is a real edition from Open Library; its author is linked to Wikidata, LC a
               background: 'transparent'
             }}
           />
+        </div>
+      ) : wallpaper === 'asteroid' ? (
+        <div className="fixed inset-0 z-0 overflow-hidden pointer-events-auto">
+          <React.Suspense fallback={<div className="w-full h-full bg-black" />}>
+            <AsteroidBeltPlanet
+              height="100vh"
+              interactive={true}
+              shatter={false}
+              params={{ center: [0.58, 0.48], size: 0.94 }}
+              className="w-full h-full"
+            />
+          </React.Suspense>
         </div>
       ) : (
         <div
@@ -435,17 +439,29 @@ Each is a real edition from Open Library; its author is linked to Wikidata, LC a
 
             <button
               type="button"
-              onClick={toggle3d}
-              aria-pressed={show3d}
+              onClick={cycleWallpaper}
+              aria-pressed={wallpaper !== 'off'}
               className="hover:scale-105 active:scale-95 transition-all flex items-center gap-2 px-5 py-2.5 text-sm font-bold cursor-pointer"
               style={{
                 ...LIQUID_GLASS_PURPLE_REPLACEMENT,
-                color: show3d ? '#0369a1' : '#475569',
+                color: wallpaper === 'off' ? '#475569' : '#0369a1',
               }}
-              title={show3d ? (isAr ? 'إيقاف الخلفية ثلاثية الأبعاد' : 'Turn the 3D background off') : (isAr ? 'تشغيل الخلفية ثلاثية الأبعاد' : 'Turn the 3D background on')}
+              title={
+                wallpaper === 'spline'
+                  ? (isAr ? 'Spline 3D (انقر للتبديل إلى الكوكب الحلقي)' : 'Spline 3D (Click to switch to Asteroid Belt Planet)')
+                  : wallpaper === 'asteroid'
+                    ? (isAr ? 'الكوكب الحلقي 3D (انقر لإيقاف الخلفية ثلاثية الأبعاد)' : 'Asteroid Belt Planet (Click to turn 3D background off)')
+                    : (isAr ? 'الخلفية ثلاثية الأبعاد معطّلة (انقر للتبديل إلى Spline 3D)' : '3D background off (Click to switch to Spline 3D)')
+              }
             >
-              <Box className="h-4 w-4" />
-              <span>{show3d ? (isAr ? '3D مفعّل' : '3D ON') : (isAr ? '3D معطّل' : '3D OFF')}</span>
+              {wallpaper === 'asteroid' ? <Orbit className="h-4 w-4" /> : <Box className="h-4 w-4" />}
+              <span>
+                {wallpaper === 'spline'
+                  ? (isAr ? '3D مفعّل' : '3D Spline')
+                  : wallpaper === 'asteroid'
+                    ? (isAr ? 'الكوكب الحلقي' : 'Asteroid 3D')
+                    : (isAr ? '3D معطّل' : '3D OFF')}
+              </span>
             </button>
             <button
               type="button"
