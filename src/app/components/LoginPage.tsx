@@ -23,6 +23,7 @@ import {
   RotateCcw,
   Mountain,
   Layers,
+  Orbit,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs';
@@ -31,6 +32,9 @@ import { TesterApprovalCenter } from './TesterApprovalCenter';
 import { LiquidGlassLogo } from './liquid-glass-logo';
 import MetallicPaint from './MetallicPaint';
 import Topography from './Topography';
+import { readLoginWallpaper, saveLoginWallpaper, nextLoginWallpaper, type LoginWallpaper } from '../utils/appWallpaper';
+
+const AsteroidBeltPlanet = React.lazy(() => import('./AsteroidBeltPlanet'));
 import GlassSurface from './GlassSurface';
 import TiltedCard from './TiltedCard';
 import LanyardPassOverlay from './LanyardPassOverlay';
@@ -125,8 +129,16 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
   // UI State
   const [isUiVisible, setIsUiVisible] = useState(true);
 
-  // Wallpaper Option State (@react-bits/Topography vs Spline 3D)
-  const [wallpaper, setWallpaper] = useState<'topography' | 'spline'>('topography');
+  // Wallpaper Option State (@react-bits/Topography vs Asteroid Belt Planet vs Spline 3D)
+  const [wallpaper, setWallpaper] = useState<LoginWallpaper>(readLoginWallpaper);
+
+  const handleCycleWallpaper = () => {
+    setWallpaper((prev) => {
+      const next = nextLoginWallpaper(prev);
+      saveLoginWallpaper(next);
+      return next;
+    });
+  };
 
   // Opening Animation State ("added a new anmioshons when open")
   // Coming from the catalogue, the form shows at once (no opening animation).
@@ -303,7 +315,7 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
       {/* Ambient Background Gradients */}
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-slate-900/40 via-black to-black z-0" />
 
-      {/* Dynamic Background: @react-bits/Topography vs Spline 3D Scene */}
+      {/* Dynamic Background: @react-bits/Topography vs Asteroid Belt Planet vs Spline 3D Scene */}
       <div className="absolute inset-0 z-0 overflow-hidden">
         <AnimatePresence mode="wait">
           {wallpaper === 'topography' ? (
@@ -331,6 +343,25 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
                 clickEffect="pulse"
                 className="w-full h-full"
               />
+            </motion.div>
+          ) : wallpaper === 'asteroid' ? (
+            <motion.div
+              key="wallpaper-asteroid"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.6 }}
+              className="absolute inset-0 z-0 pointer-events-auto"
+            >
+              <React.Suspense fallback={<div className="w-full h-full bg-black" />}>
+                <AsteroidBeltPlanet
+                  height="100vh"
+                  interactive={true}
+                  shatter={false}
+                  params={{ center: [0.5, 0.5], size: 0.92 }}
+                  className="w-full h-full"
+                />
+              </React.Suspense>
             </motion.div>
           ) : (
             <motion.div
@@ -517,7 +548,7 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
             <Button
               variant="outline"
               size="icon"
-              onClick={() => setWallpaper(wallpaper === 'topography' ? 'spline' : 'topography')}
+              onClick={handleCycleWallpaper}
               className="text-slate-800 hover:text-slate-950 hover:bg-white/80 transition-all duration-200 cursor-pointer w-10 h-10 relative overflow-hidden"
               style={{
                 /* From https://css.glass */
@@ -530,8 +561,10 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
               }}
               title={
                 wallpaper === 'topography'
-                  ? (isAr ? "خلفية طبوغرافيا ثلاثية الأبعاد (انقر للتبديل إلى Spline 3D)" : "Topography 3D (Click to switch to Spline 3D)")
-                  : (isAr ? "خلفية Spline 3D (انقر للتبديل إلى الطبوغرافيا)" : "Spline 3D (Click to switch to Topography)")
+                  ? (isAr ? "خلفية طبوغرافيا ثلاثية الأبعاد (انقر للتبديل إلى الكوكب الحلقي)" : "Topography 3D (Click to switch to Asteroid Belt Planet)")
+                  : wallpaper === 'asteroid'
+                    ? (isAr ? "خلفية الكوكب الحلقي ثلاثي الأبعاد (انقر للتبديل إلى Spline 3D)" : "Asteroid Belt Planet (Click to switch to Spline 3D)")
+                    : (isAr ? "خلفية Spline 3D (انقر للتبديل إلى الطبوغرافيا)" : "Spline 3D (Click to switch to Topography)")
               }
             >
               <AnimatePresence mode="wait" initial={false}>
@@ -544,6 +577,16 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
                     transition={{ duration: 0.2 }}
                   >
                     <Mountain className="h-4 w-4 text-slate-900" />
+                  </motion.div>
+                ) : wallpaper === 'asteroid' ? (
+                  <motion.div
+                    key="asteroid"
+                    initial={{ rotate: -30, opacity: 0, scale: 0.8 }}
+                    animate={{ rotate: 0, opacity: 1, scale: 1 }}
+                    exit={{ rotate: 30, opacity: 0, scale: 0.8 }}
+                    transition={{ duration: 0.2 }}
+                  >
+                    <Orbit className="h-4 w-4 text-slate-900" />
                   </motion.div>
                 ) : (
                   <motion.div

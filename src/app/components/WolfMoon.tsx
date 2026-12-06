@@ -40,6 +40,9 @@ const TEMPLATE_NAMES_AR: Record<string, string> = {
 };
 import { motion, AnimatePresence } from "motion/react";
 import moonLogoWhite from "../../assets/white.png";
+import { readAppWallpaper, saveAppWallpaper, nextAppWallpaper, type AppWallpaper } from "../utils/appWallpaper";
+
+const AsteroidBeltPlanet = React.lazy(() => import("./AsteroidBeltPlanet"));
 
 // ===== OFFICIAL BIBFRAME 3.0.1 ONTOLOGY (from bibframe.rdf) =====
 
@@ -248,16 +251,10 @@ export default function WolfMoon({
   const [language, setLanguage] = useState<"en" | "ar">(i18n.language as "en" | "ar");
 
   // ===== GLASS THEME =====
-  // ===== 3D BACKGROUND TOGGLE =====
+  // ===== 3D WALLPAPER TOGGLE (Spline 3D / Asteroid Belt Planet / Off) =====
   type StudioBgColor = "black" | "gray";
-  const [show3dBackground, setShow3dBackground] = useState<boolean>(() => {
-    try {
-      const stored = localStorage.getItem("moon_wolf_3d_bg");
-      return stored !== null ? stored === "true" : true;
-    } catch {
-      return true;
-    }
-  });
+  const [bgMode, setBgMode] = useState<AppWallpaper>(readAppWallpaper);
+  const show3dBackground = bgMode !== "off";
 
   const [studioBgColor, setStudioBgColor] = useState<StudioBgColor>(() => {
     try {
@@ -270,11 +267,9 @@ export default function WolfMoon({
   });
 
   const toggle3dBackground = () => {
-    setShow3dBackground(prev => {
-      const next = !prev;
-      try {
-        localStorage.setItem("moon_wolf_3d_bg", String(next));
-      } catch {}
+    setBgMode(prev => {
+      const next = nextAppWallpaper(prev);
+      saveAppWallpaper(next);
       return next;
     });
   };
@@ -1579,8 +1574,8 @@ export default function WolfMoon({
         color: isClassic ? "#111827" : "#ffffff",
       }}
     >
-      {/* ===== 1. INTERACTIVE 3D SPLINE SCENE BACKGROUND ===== */}
-      {show3dBackground && (
+      {/* ===== 1. INTERACTIVE 3D WALLPAPER BACKGROUND (Spline 3D / Asteroid Belt Planet) ===== */}
+      {bgMode === "spline" && (
         <div
           className="fixed inset-0 z-0 overflow-hidden pointer-events-auto"
           style={{ top: '-10%', height: '120%' }}
@@ -1601,15 +1596,37 @@ export default function WolfMoon({
           />
         </div>
       )}
+      {bgMode === "asteroid" && (
+        <div className="fixed inset-0 z-0 overflow-hidden pointer-events-auto">
+          <React.Suspense fallback={<div className="w-full h-full bg-black" />}>
+            <AsteroidBeltPlanet
+              height="100vh"
+              interactive={true}
+              shatter={false}
+              params={{ center: [0.58, 0.48], size: 0.94 }}
+              className="w-full h-full"
+            />
+          </React.Suspense>
+        </div>
+      )}
 
       {/* ===== 2. FROSTED GLASS / SLEEK STUDIO BACKDROP OVERLAY ===== */}
-      {show3dBackground ? (
+      {bgMode === "spline" ? (
         <div
           className="fixed inset-0 z-0 pointer-events-none"
           style={{
             background: 'rgba(255, 255, 255, 0.40)',
             backdropFilter: 'blur(20px)',
             WebkitBackdropFilter: 'blur(20px)',
+          }}
+        />
+      ) : bgMode === "asteroid" ? (
+        <div
+          className="fixed inset-0 z-0 pointer-events-none"
+          style={{
+            background: 'rgba(6, 9, 19, 0.28)',
+            backdropFilter: 'blur(6px)',
+            WebkitBackdropFilter: 'blur(6px)',
           }}
         />
       ) : (
@@ -1761,10 +1778,26 @@ export default function WolfMoon({
               type="button"
               onClick={toggle3dBackground}
               className={`glass-bubble-pill hover:scale-105 active:scale-95 transition-all flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold cursor-pointer shrink-0 ${show3dBackground ? 'text-cyan-300' : 'text-white/60'}`}
-              title={show3dBackground ? (language === "ar" ? "إيقاف الخلفية ثلاثية الأبعاد (3D)" : "Turn 3D background OFF") : (language === "ar" ? "تشغيل الخلفية ثلاثية الأبعاد (3D)" : "Turn 3D background ON")}
+              title={
+                bgMode === "spline"
+                  ? (language === "ar" ? "Spline 3D (انقر للتبديل إلى الكوكب الحلقي)" : "Spline 3D (Click to switch to Asteroid Belt Planet)")
+                  : bgMode === "asteroid"
+                    ? (language === "ar" ? "الكوكب الحلقي 3D (انقر لإيقاف الخلفية ثلاثية الأبعاد)" : "Asteroid Belt Planet (Click to turn 3D background OFF)")
+                    : (language === "ar" ? "الخلفية ثلاثية الأبعاد معطّلة (انقر للتبديل إلى Spline 3D)" : "3D background OFF (Click to switch to Spline 3D)")
+              }
             >
-              <Box className={`h-3.5 w-3.5 ${show3dBackground ? 'text-cyan-300' : 'text-white/40'}`} />
-              <span>{show3dBackground ? (language === "ar" ? "3D مفعّل" : "3D ON") : (language === "ar" ? "3D معطّل" : "3D OFF")}</span>
+              {bgMode === "asteroid" ? (
+                <Orbit className="h-3.5 w-3.5 text-cyan-300" />
+              ) : (
+                <Box className={`h-3.5 w-3.5 ${show3dBackground ? 'text-cyan-300' : 'text-white/40'}`} />
+              )}
+              <span>
+                {bgMode === "spline"
+                  ? (language === "ar" ? "3D مفعّل" : "3D Spline")
+                  : bgMode === "asteroid"
+                    ? (language === "ar" ? "الكوكب الحلقي" : "Asteroid 3D")
+                    : (language === "ar" ? "3D معطّل" : "3D OFF")}
+              </span>
             </button>
 
             {/* Background Color Toggle (When 3D is OFF: Only Black #000000 & Gray #666666, White Removed) */}
