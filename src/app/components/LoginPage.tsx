@@ -358,7 +358,12 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
                   height="100vh"
                   interactive={true}
                   shatter={false}
-                  params={{ center: [0.72, 0.48], size: 0.94 }}
+                  params={{
+                    center: isAr ? [0.30, 0.50] : [0.70, 0.50],
+                    size: 1.42,
+                    roll: isAr ? -28 : 30,
+                    lightAngle: isAr ? 40 : 140,
+                  }}
                   className="w-full h-full"
                 />
               </React.Suspense>
@@ -686,10 +691,13 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
             }}
             className={`absolute top-[50%] left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 pointer-events-none max-h-[94vh] overflow-y-auto py-3 w-full flex ${
               wallpaper === 'asteroid'
-                ? 'justify-center lg:justify-start px-3 lg:pl-12 xl:pl-20'
+                ? isAr
+                  ? 'justify-center lg:justify-end px-3 lg:pr-12 xl:pr-20'
+                  : 'justify-center lg:justify-start px-3 lg:pl-12 xl:pl-20'
                 : 'justify-center px-3'
             }`}
             dir="ltr"
+            style={{ direction: 'ltr' }}
           >
             {/* Outer wrapper */}
             <motion.div

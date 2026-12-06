@@ -243,16 +243,15 @@ export function cameraDistance(width: number, height: number, size: number, oute
   return (outer * h) / (tan * Math.max(size, 0.05) * Math.min(w, h))
 }
 
-/** Where the planet lands: portrait boxes pull it to the middle, and the belt never leaves the box sideways. */
+/** Where the planet lands: portrait boxes pull it to the middle; large hero sizes can still sit off-center. */
 export function frameCenter(center: [number, number], width: number, height: number, size: number): [number, number] {
   const w = Math.max(width, 1)
   const h = Math.max(height, 1)
   const aspect = w / h
   const pull = Math.max(0, Math.min(1, (aspect - 0.75) / 0.6))
   let x = 0.5 + (center[0] - 0.5) * pull
-  const half = (size * Math.min(w, h) * 0.5) / w
-  if (half < 0.5) x = Math.max(half, Math.min(1 - half, x))
-  else x = 0.5
+  const edge = Math.min((size * Math.min(w, h) * 0.5) / w, 0.26)
+  x = Math.max(edge, Math.min(1 - edge, x))
   return [x, center[1]]
 }
 
