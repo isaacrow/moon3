@@ -24,6 +24,13 @@ export function visitFrom(body: unknown): { kind: VisitKind; ref: string; path: 
 /** The day in Baghdad, as YYYY-MM-DD. */
 export const visitDay = (now = new Date()) => new Date(now.getTime() + 3 * 3600_000).toISOString().slice(0, 10);
 
+/** Validates a YYYY-MM-DD calendar date query parameter, returning it or null. */
+export function parseVisitDay(raw: string | undefined | null): string | null {
+  if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+  const d = new Date(`${raw}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== raw ? null : raw;
+}
+
 /** One visitor's key for one day: a hash of address, browser, day and a server secret. */
 export async function visitorKey(ip: string, userAgent: string, day: string, secret: string): Promise<string> {
   const bytes = new TextEncoder().encode(`${day}|${ip}|${userAgent}|${secret}`);

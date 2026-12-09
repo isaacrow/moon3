@@ -11,7 +11,7 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  Search, Bookmark, BookmarkCheck, Quote, Link2, X, Menu, Download, Copy, Check, ArrowUpRight, Mail, Printer, SlidersHorizontal, CalendarClock,
+  Search, Bookmark, BookmarkCheck, Quote, Link2, X, Menu, Download, Copy, Check, ArrowUpRight, Mail, Printer, SlidersHorizontal, CalendarClock, PenLine,
 } from 'lucide-react';
 import { FIELDS, FIELD_PARAM_KEYS, ADVANCED_KEYS, readAdvanced, hasAdvanced, applyFieldSearch, advancedParams, type FieldKey, type Advanced } from './fieldSearch';
 import { generateCitations } from './citations';
@@ -35,6 +35,7 @@ import { useLoansOut, loanLine, useEResources, matchResources, type EResource } 
 import { useReader, pushSaved, readerApi, readerError, refreshReader, goToAccountScreen } from './readerAccount';
 import { ReaderSheet, type ReaderMode } from './ReaderSheet';
 import { AccountMenu } from './AccountMenu';
+import { STUDIO_PATH } from '../app/utils/oneAccount';
 import { t, opacLang, setOpacLang, type OpacLang } from './i18n';
 import { IiifViewer } from './IiifViewer';
 import { readDate, bothCalendars } from '../services/hijri';
@@ -415,6 +416,11 @@ export function OpacApp({ onOpenEditor }: { onOpenEditor?: () => void }) {
                 <span className="nav-label">{label}</span>
               </button>
             ))}
+            {!me && (
+              <button className="nav-mobile-signin" onClick={() => { setNavOpen(false); reportAction('sign_in'); setReaderOpen('signin'); }}>
+                <span className="nav-label">{t('دخول / إنشاء حساب', 'Sign in / Sign up')}</span>
+              </button>
+            )}
           </nav>
           <div className="top-actions">
             <button className="icon-btn" onClick={() => setSavedOpen(true)} aria-label={t(`قائمتي، ${saved.length} كتاب`, `My list, ${saved.length} books`)}>
@@ -427,11 +433,13 @@ export function OpacApp({ onOpenEditor }: { onOpenEditor?: () => void }) {
               <AccountMenu me={me} onAccount={() => setReaderOpen('account')} onSaved={() => setSavedOpen(true)}
                 onLoans={() => { setReaderOpen('account'); setReaderFocus('loans'); }} />
             ) : (
-              <>
-                <button className="btn-ghost sign-in" onClick={() => { reportAction('sign_in'); setReaderOpen('signin'); }}>{t('دخول', 'Sign in')}</button>
-                <button className="btn-black" onClick={() => { reportAction('sign_up'); setReaderOpen('register'); }}>{t('إنشاء حساب', 'Sign up')}</button>
-              </>
+              <button className="btn-ghost sign-in" onClick={() => { reportAction('sign_in'); setReaderOpen('signin'); }}>{t('دخول', 'Sign in')}</button>
             )}
+            <a className="btn-black editor-cta" href={STUDIO_PATH} data-testid="go-to-moon-editor">
+              <PenLine size={17} strokeWidth={2.2} aria-hidden="true" />
+              <span><span className="editor-cta-prefix">{t('اذهب إلى ', 'Go to ')}</span>{t('محرر مون', 'Moon Editor')}</span>
+              <ArrowUpRight size={17} strokeWidth={2.2} aria-hidden="true" />
+            </a>
             <button className="icon-btn menu-toggle" onClick={() => setNavOpen(o => !o)} aria-expanded={navOpen} aria-label={t('القائمة', 'Menu')}>
               {navOpen ? <X size={20} /> : <Menu size={20} />}
             </button>

@@ -4,9 +4,10 @@
  * catalogue's visitors. From /opac/insights. Everything is anonymous: a visitor is a hashed key that changes every
  * day, and no address, browser name or cookie is kept (see supabase/functions/server/opacInsights.tsx).
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Compass, RefreshCw, SearchX, TrendingUp } from 'lucide-react';
 import { moonFetch } from '../utils/moonApi';
+import { VISIT_RANGES, type VisitRange } from './OpacVisitsCard';
 
 interface Insights {
   days: number;
@@ -42,17 +43,35 @@ export const percent = (part: number, total: number) => (total > 0 ? Math.round(
 
 /** Columns for a series of counts (busiest hours, visitors per day); the tallest is full height. */
 function Columns({ title, note, values, labels, tip }: { title: string; note?: string; values: number[]; labels: [string, string]; tip: (i: number, n: number) => string }) {
+  const [hovered, setHovered] = useState<number | null>(null);
   const max = Math.max(1, ...values);
+  const gap = values.length > 180 ? 'gap-[1px]' : 'gap-[2px]';
   return (
     <div className="p-4 min-w-0" style={INNER}>
-      <div className="text-xs font-bold" style={{ color: '#334155' }}>{title}</div>
-      {note && <div className="text-[11px] mb-2" style={{ color: '#64748b' }}>{note}</div>}
-      <div className="flex items-end gap-[2px] h-16" dir="ltr">
+      <div className="flex items-baseline justify-between gap-2">
+        <div className="text-xs font-bold" style={{ color: '#1e293b' }}>{title}</div>
+        {hovered !== null && (
+          <div className="text-[11px] font-semibold tabular-nums" style={{ color: '#0369a1' }}>
+            {tip(hovered, values[hovered] ?? 0)}
+          </div>
+        )}
+      </div>
+      {note && <div className="text-[11px] mb-2" style={{ color: '#475569' }}>{note}</div>}
+      <div className={`flex items-end ${gap} h-16 mt-1`} dir="ltr" onMouseLeave={() => setHovered(null)}>
         {values.map((n, i) => (
-          <div key={i} title={tip(i, n)} className="flex-1 rounded-sm" style={{ height: `${Math.max(n > 0 ? 6 : 2, (100 * n) / max)}%`, background: n > 0 ? '#0369a1' : 'rgba(15,23,42,0.12)' }} />
+          <div
+            key={i}
+            title={tip(i, n)}
+            onMouseEnter={() => setHovered(i)}
+            className="flex-1 rounded-sm cursor-default"
+            style={{
+              height: `${Math.max(n > 0 ? 6 : 2, (100 * n) / max)}%`,
+              background: hovered === i ? '#0284c7' : n > 0 ? '#0369a1' : 'rgba(15,23,42,0.14)',
+            }}
+          />
         ))}
       </div>
-      <div className="flex justify-between text-[10px] mt-1" style={{ color: '#94a3b8' }} dir="ltr"><span>{labels[0]}</span><span>{labels[1]}</span></div>
+      <div className="flex justify-between text-[10px] mt-1 font-medium tabular-nums" style={{ color: '#475569' }} dir="ltr"><span>{labels[0]}</span><span>{labels[1]}</span></div>
     </div>
   );
 }
@@ -61,7 +80,7 @@ function Bars({ title, rows, total, label }: { title: string; rows: Array<[strin
   return (
     <div className="p-4 min-w-0" style={INNER}>
       <div className="text-xs font-bold mb-2" style={{ color: '#334155' }}>{title}</div>
-      {rows.length === 0 ? <div className="text-xs" style={{ color: '#94a3b8' }}>—</div> : (
+      {rows.length === 0 ? <div className="text-xs" style={{ color: '#475569' }}>—</div> : (
         <ul className="space-y-1.5">
           {rows.map(([k, n]) => (
             <li key={k} className="text-xs">
@@ -81,19 +100,22 @@ function Bars({ title, rows, total, label }: { title: string; rows: Array<[strin
 }
 
 export function OpacInsightsCard({ isAr }: { isAr: boolean }) {
+  const [range, setRange] = useState<VisitRange>(90);
   const [data, setData] = useState<Insights | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const t = (a: string, e: string) => (isAr ? a : e);
 
-  const load = async () => {
+  const rangeLabel = (d: VisitRange) => (d === 365 ? t('سنة', '1y') : t(`${d} يوماً`, `${d}d`));
+
+  const load = useCallback(async (days: VisitRange) => {
     setLoading(true);
     try {
-      const res = await moonFetch<Insights & { error?: string }>('/opac/insights?days=30');
+      const res = await moonFetch<Insights & { error?: string }>(`/opac/insights?days=${days}`);
       if (res.ok) { setData(res.data); setError(null); } else setError(res.data?.error || `Error ${res.status}`);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setLoading(false); }
-  };
-  useEffect(() => { load(); }, []);
+  }, []);
+  useEffect(() => { load(range); }, [range, load]);
 
   const names = useMemo(() => {
     try { return new Intl.DisplayNames([isAr ? 'ar' : 'en'], { type: 'region' }); } catch { return null; }
@@ -119,26 +141,50 @@ export function OpacInsightsCard({ isAr }: { isAr: boolean }) {
 
   return (
     <div className="p-6" style={GLASS}>
-      <div className="flex items-center justify-between mb-1">
-        <div className="flex items-center gap-2 text-base font-bold" style={{ color: '#1a202c' }}>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-1">
+        <div className="flex items-center gap-2 text-base font-bold" style={{ color: '#0f172a' }}>
           <Compass className="h-5 w-5" style={{ color: '#0369a1' }} />
           {t('ماذا يفعل القرّاء في الفهرس العام', 'What readers do in the catalogue')}
         </div>
-        <button type="button" onClick={load} disabled={loading} className="p-2 rounded-full hover:bg-white/60 transition-colors disabled:opacity-50"
-          title={t('تحديث', 'Refresh')} aria-label={t('تحديث', 'Refresh')}>
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} style={{ color: '#475569' }} />
-        </button>
+        <div className="flex items-center gap-2">
+          <div
+            className="inline-flex items-center rounded-full p-0.5"
+            style={{ background: 'rgba(15, 23, 42, 0.08)' }}
+            role="group"
+            aria-label={t('الفترة الزمنية', 'Time range')}
+          >
+            {VISIT_RANGES.map((d) => {
+              const active = range === d;
+              return (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setRange(d)}
+                  aria-pressed={active}
+                  className="px-2.5 py-1 rounded-full text-xs font-bold transition-colors"
+                  style={active ? { background: '#0369a1', color: '#ffffff' } : { color: '#334155', background: 'transparent' }}
+                >
+                  {rangeLabel(d)}
+                </button>
+              );
+            })}
+          </div>
+          <button type="button" onClick={() => load(range)} disabled={loading} className="p-2 rounded-full hover:bg-white/60 transition-colors disabled:opacity-50"
+            title={t('تحديث', 'Refresh')} aria-label={t('تحديث', 'Refresh')}>
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} style={{ color: '#334155' }} />
+          </button>
+        </div>
       </div>
-      <p className="text-xs mb-4" style={{ color: '#64748b' }}>
-        {t('آخر ٣٠ يوماً. مجهول الهوية: لا أسماء ولا عناوين ولا ملفات تعريف، ومفتاح الزائر يتغير كل يوم.',
-          'Last 30 days. Anonymous: no names, addresses or cookies, and a visitor’s key changes every day.')}
+      <p className="text-xs mb-4" style={{ color: '#475569' }}>
+        {t(`آخر ${data?.days ?? range} يوماً. مجهول الهوية: لا أسماء ولا عناوين ولا ملفات تعريف، ومفتاح الزائر يتغير كل يوم.`,
+          `Last ${data?.days ?? range} days. Anonymous: no names, addresses or cookies, and a visitor’s key changes every day.`)}
       </p>
 
       {error && <p className="text-xs mb-3" style={{ color: '#b91c1c' }}>{error}</p>}
-      {!data && !error && <p className="text-xs" style={{ color: '#64748b' }}>{t('جارٍ التحميل…', 'Loading…')}</p>}
+      {!data && !error && <p className="text-xs" style={{ color: '#475569' }}>{t('جارٍ التحميل…', 'Loading…')}</p>}
 
       {data && data.visitors === 0 && (
-        <p className="text-sm py-6 text-center" style={{ color: '#64748b' }}>
+        <p className="text-sm py-6 text-center" style={{ color: '#475569' }}>
           {t('لا بيانات بعد. تظهر هنا بعد أن يفتح القرّاء الفهرس العام.', 'No data yet. It appears here as readers open the public catalogue.')}
         </p>
       )}
@@ -154,7 +200,7 @@ export function OpacInsightsCard({ isAr }: { isAr: boolean }) {
             ].map(([n, l]) => (
               <div key={l} className="p-4" style={INNER}>
                 <div className="text-2xl font-black tracking-tight" style={{ color: '#0369a1' }}>{n}</div>
-                <div className="text-xs" style={{ color: '#64748b' }}>{l}</div>
+                <div className="text-xs" style={{ color: '#475569' }}>{l}</div>
               </div>
             ))}
           </div>
@@ -164,13 +210,13 @@ export function OpacInsightsCard({ isAr }: { isAr: boolean }) {
               <div className="flex items-center gap-1.5 text-sm font-bold mb-1" style={{ color: '#1a202c' }}>
                 <SearchX className="h-4 w-4" style={{ color: '#b45309' }} />{t('بحث لم يجد شيئاً — ابدأ من هنا', 'Searches that found nothing — start here')}
               </div>
-              <p className="text-[11px] mb-2" style={{ color: '#64748b' }}>{t('كل بحث هنا يعني كتاباً أو اسماً أو كتابةً ينقص الفهرس أو لا يفهمها البحث.', 'Each one is a book, a name or a spelling the catalogue lacks or the search does not understand.')}</p>
-              {data.nothingFound.length === 0 ? <p className="text-xs" style={{ color: '#64748b' }}>{t('لا شيء. كل بحث وجد نتائج.', 'None. Every search found something.')}</p> : (
+              <p className="text-[11px] mb-2" style={{ color: '#475569' }}>{t('كل بحث هنا يعني كتاباً أو اسماً أو كتابةً ينقص الفهرس أو لا يفهمها البحث.', 'Each one is a book, a name or a spelling the catalogue lacks or the search does not understand.')}</p>
+              {data.nothingFound.length === 0 ? <p className="text-xs" style={{ color: '#475569' }}>{t('لا شيء. كل بحث وجد نتائج.', 'None. Every search found something.')}</p> : (
                 <ul className="space-y-1">
                   {data.nothingFound.map((s) => (
                     <li key={s.query} className="flex justify-between gap-3 text-sm" style={{ color: '#1e293b' }}>
                       <span dir="auto" className="truncate">{s.query}</span>
-                      <span className="text-xs tabular-nums shrink-0" style={{ color: '#64748b' }}>{s.times}× · {scriptLabel(s.script)}</span>
+                      <span className="text-xs tabular-nums shrink-0" style={{ color: '#475569' }}>{s.times}× · {scriptLabel(s.script)}</span>
                     </li>
                   ))}
                 </ul>
@@ -180,13 +226,13 @@ export function OpacInsightsCard({ isAr }: { isAr: boolean }) {
               <div className="flex items-center gap-1.5 text-sm font-bold mb-1" style={{ color: '#1a202c' }}>
                 <TrendingUp className="h-4 w-4" style={{ color: '#0369a1' }} />{t('الأكثر بحثاً', 'Searched most')}
               </div>
-              <p className="text-[11px] mb-2" style={{ color: '#64748b' }}>{t('وكم مرة فُتحت نتيجة، وأفضل ترتيب بلغه ما فُتح.', 'How often a result was opened, and the best place of one that was.')}</p>
-              {data.topSearches.length === 0 ? <p className="text-xs" style={{ color: '#64748b' }}>—</p> : (
+              <p className="text-[11px] mb-2" style={{ color: '#475569' }}>{t('وكم مرة فُتحت نتيجة، وأفضل ترتيب بلغه ما فُتح.', 'How often a result was opened, and the best place of one that was.')}</p>
+              {data.topSearches.length === 0 ? <p className="text-xs" style={{ color: '#475569' }}>—</p> : (
                 <ul className="space-y-1">
                   {data.topSearches.map((s) => (
                     <li key={s.query} className="flex justify-between gap-3 text-sm" style={{ color: '#1e293b' }}>
                       <span dir="auto" className="truncate">{s.query}</span>
-                      <span className="text-xs tabular-nums shrink-0" style={{ color: '#64748b' }}>
+                      <span className="text-xs tabular-nums shrink-0" style={{ color: '#475569' }}>
                         {s.times}× · {s.results} {t('نتيجة', 'results')} · {s.openedShare}%{s.bestRank ? ` · #${s.bestRank}` : ''}
                       </span>
                     </li>
@@ -205,7 +251,7 @@ export function OpacInsightsCard({ isAr }: { isAr: boolean }) {
               ].map(([n, l]) => (
                 <div key={l} className="p-4" style={INNER}>
                   <div className="text-xl font-black tracking-tight" style={{ color: '#0369a1' }}>{n}</div>
-                  <div className="text-xs" style={{ color: '#64748b' }}>{l}</div>
+                  <div className="text-xs" style={{ color: '#475569' }}>{l}</div>
                 </div>
               ))}
             </div>
@@ -213,7 +259,7 @@ export function OpacInsightsCard({ isAr }: { isAr: boolean }) {
 
           <div className="grid md:grid-cols-2 gap-3">
             <Columns title={t('الزوار يوماً بيوم', 'Visitors, day by day')} values={(data.daily || []).map((d) => d.visitors)}
-              labels={[(data.daily || [])[0]?.day.slice(5) || '', (data.daily || []).slice(-1)[0]?.day.slice(5) || '']}
+              labels={[(data.daily || [])[0]?.day || '', (data.daily || []).slice(-1)[0]?.day || '']}
               tip={(i, n) => `${(data.daily || [])[i]?.day}: ${n}`} />
             <Columns title={t('أوقات الذروة (بتوقيت بغداد)', 'Busiest hours (Baghdad time)')} note={t('الساعة التي بدأت فيها الزيارة', 'The hour a visit started')}
               values={Array.from({ length: 24 }, (_, h) => (data.hours || {})[String(h)] || 0)} labels={['00:00', '23:00']}
@@ -227,7 +273,7 @@ export function OpacInsightsCard({ isAr }: { isAr: boolean }) {
                 {(data.actions || []).map((a) => (
                   <li key={a.action} className="flex justify-between gap-3 text-sm" style={{ color: '#1e293b' }}>
                     <span>{actionLabel(a.action)}</span>
-                    <span className="text-xs tabular-nums" style={{ color: '#64748b' }}>{a.visitors} {t('زائر', 'visitors')} · {a.times}×</span>
+                    <span className="text-xs tabular-nums" style={{ color: '#475569' }}>{a.visitors} {t('زائر', 'visitors')} · {a.times}×</span>
                   </li>
                 ))}
               </ul>

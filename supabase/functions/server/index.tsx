@@ -117,7 +117,7 @@ import { sruTargets, sruUrl, sruSummary } from "./sru.tsx";
 import { reconcile, manifest } from "./reconcile.tsx";
 import { linkAuthorities, mirrorOutsideLinked, headingsOf, moonAuthorityId, authorityReport } from "./authorityLinking.tsx";
 import { relatedFrom, resolveRelated } from "./entityRelations.tsx";
-import { isBot, visitFrom, visitDay, visitorKey } from "./opacVisits.tsx";
+import { isBot, visitFrom, visitDay, parseVisitDay, visitorKey } from "./opacVisits.tsx";
 import { bookFactsOf, bookPageHtml, booksText, plainPageUrl } from "./seoPages.tsx";
 import { entityPageHtml, entityPlainUrl, moonEntitiesOf, namesEntity, parseEntityParam } from "./entityPages.tsx";
 import { scorecard } from "./scorecard.tsx";
@@ -2439,8 +2439,9 @@ app.post("/make-server-49c0e13c/opac/event", async (c) => {
 app.get("/make-server-49c0e13c/opac/insights", async (c) => {
   try {
     if (!(await isAdminSession(c))) return c.json({ error: 'Super Admin session required' }, 403);
-    const days = Math.min(366, Math.max(1, Number(c.req.query('days')) || 30));
-    const { data, error } = await (supabase as any).rpc('moon_insight_stats', { p_today: visitDay(), p_days: days });
+    const day = parseVisitDay(c.req.query('day'));
+    const days = day ? 1 : Math.min(366, Math.max(1, Number(c.req.query('days')) || 30));
+    const { data, error } = await (supabase as any).rpc('moon_insight_stats', { p_today: day || visitDay(), p_days: days });
     if (error) throw new Error(error.message);
     return c.json(data);
   } catch (error) {
@@ -2449,12 +2450,14 @@ app.get("/make-server-49c0e13c/opac/insights", async (c) => {
   }
 });
 
-// The dashboard's OPAC visitors card (Super Admin only): today, the last 7 days, each day of ?days= (default 30).
+// The dashboard's OPAC visitors card (Super Admin only): today, the last 7 days, each day of ?days= (default 30, up to 366),
+// or a single day's top records, searches and entities when ?day=YYYY-MM-DD is given.
 app.get("/make-server-49c0e13c/opac/visits", async (c) => {
   try {
     if (!(await isAdminSession(c))) return c.json({ error: 'Super Admin session required' }, 403);
-    const days = Math.min(366, Math.max(1, Number(c.req.query('days')) || 30));
-    const { data, error } = await (supabase as any).rpc('moon_visit_stats', { p_today: visitDay(), p_days: days });
+    const day = parseVisitDay(c.req.query('day'));
+    const days = day ? 1 : Math.min(366, Math.max(1, Number(c.req.query('days')) || 30));
+    const { data, error } = await (supabase as any).rpc('moon_visit_stats', { p_today: day || visitDay(), p_days: days });
     if (error) throw new Error(error.message);
     return c.json(data);
   } catch (error) {
