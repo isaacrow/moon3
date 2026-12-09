@@ -11,7 +11,7 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  Search, Bookmark, BookmarkCheck, Quote, Link2, X, Menu, Download, Copy, Check, ArrowUpRight, Mail, Printer, SlidersHorizontal, CalendarClock, PenLine,
+  Search, Bookmark, BookmarkCheck, Quote, Link2, X, Menu, Download, Copy, Check, ArrowUpRight, Mail, Printer, SlidersHorizontal, CalendarClock,
 } from 'lucide-react';
 import { FIELDS, FIELD_PARAM_KEYS, ADVANCED_KEYS, readAdvanced, hasAdvanced, applyFieldSearch, advancedParams, type FieldKey, type Advanced } from './fieldSearch';
 import { generateCitations } from './citations';
@@ -436,8 +436,7 @@ export function OpacApp({ onOpenEditor }: { onOpenEditor?: () => void }) {
               <button className="btn-ghost sign-in" onClick={() => { reportAction('sign_in'); setReaderOpen('signin'); }}>{t('دخول', 'Sign in')}</button>
             )}
             <a className="btn-black editor-cta" href={STUDIO_PATH} data-testid="go-to-moon-editor">
-              <PenLine size={17} strokeWidth={2.2} aria-hidden="true" />
-              <span><span className="editor-cta-prefix">{t('اذهب إلى ', 'Go to ')}</span>{t('محرر مون', 'Moon Editor')}</span>
+              <span><span className="editor-cta-prefix">{t('اذهب إلى ', 'Go to ')}</span>{t('محرر القمر', 'Moon Editor')}</span>
               <ArrowUpRight size={17} strokeWidth={2.2} aria-hidden="true" />
             </a>
             <button className="icon-btn menu-toggle" onClick={() => setNavOpen(o => !o)} aria-expanded={navOpen} aria-label={t('القائمة', 'Menu')}>
