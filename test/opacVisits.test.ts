@@ -63,3 +63,26 @@ test('pickAxisTicks returns first, intermediate, and last dates without duplicat
   assert.deepEqual(pickAxisTicks([]), []);
   assert.deepEqual(pickAxisTicks([days[0]]), [days[0].day]);
 });
+
+import { stepInsightDay } from '../src/app/components/OpacInsightsCard.tsx';
+
+test('stepInsightDay steps across active days or all days in chronological order', () => {
+  const days = [
+    { day: '2026-12-01', visitors: 0 },
+    { day: '2026-12-02', visitors: 3 },
+    { day: '2026-12-03', visitors: 0 },
+    { day: '2026-12-04', visitors: 5 },
+    { day: '2026-12-05', visitors: 0 },
+  ];
+  assert.equal(stepInsightDay(days, null, 'prev', true), '2026-12-04');
+  assert.equal(stepInsightDay(days, '2026-12-04', 'prev', true), '2026-12-02');
+  assert.equal(stepInsightDay(days, '2026-12-02', 'prev', true), null);
+  assert.equal(stepInsightDay(days, '2026-12-02', 'next', true), '2026-12-04');
+  assert.equal(stepInsightDay(days, '2026-12-04', 'next', true), null);
+  // Stepping across all days includes empty days
+  assert.equal(stepInsightDay(days, '2026-12-04', 'prev', false), '2026-12-03');
+  assert.equal(stepInsightDay(days, '2026-12-04', 'next', false), '2026-12-05');
+  // Stepping from an empty day while activeOnly is true jumps to the nearest active neighbour
+  assert.equal(stepInsightDay(days, '2026-12-03', 'prev', true), '2026-12-02');
+  assert.equal(stepInsightDay(days, '2026-12-03', 'next', true), '2026-12-04');
+});
