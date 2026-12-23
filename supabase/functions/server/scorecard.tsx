@@ -59,9 +59,9 @@ export function scorecard(records: ScoreRecord[], entities: ScoreEntity[]): Scor
   const dated = people.filter((e) => e.data?.birthDate || e.data?.deathDate || /\b\d{3,4}\s*[-–]/.test(e.label)).length;
 
   return [
-    { key: "summary", en: "Books with a summary", ar: "كتب لها ملخص", value: summary, total: works, goal: 1 },
-    { key: "classification", en: "Books with a classification", ar: "كتب لها تصنيف", value: classified, total: works, goal: 1 },
-    { key: "genre", en: "Books with a genre or form", ar: "كتب لها نوع أو شكل", value: genre, total: works, goal: 1 },
+    { key: "summary", en: "Records with a summary", ar: "تسجيلات لها ملخص", value: summary, total: works, goal: 1 },
+    { key: "classification", en: "Records with a classification", ar: "تسجيلات لها تصنيف", value: classified, total: works, goal: 1 },
+    { key: "genre", en: "Records with a genre or form", ar: "تسجيلات لها نوع أو شكل", value: genre, total: works, goal: 1 },
     { key: "copies", en: "Editions with at least one copy and its place", ar: "طبعات لها نسخة ومكانها", value: withCopies, total: instances, goal: 1 },
     { key: "entitiesLinked", en: "Entities linked to LC, VIAF or Wikidata", ar: "كيانات مربوطة بمكتبة الكونغرس أو VIAF أو ويكي بيانات", value: outside, total: live.length, goal: 0.8 },
     { key: "bothScripts", en: "People with their name in Arabic and in Latin letters", ar: "أشخاص لأسمائهم صيغة عربية ولاتينية", value: bothScripts, total: people.length, goal: 1 },

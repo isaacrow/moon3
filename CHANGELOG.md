@@ -1,5 +1,30 @@
 # Moon BIBFRAME Editor - Changelog
 
+Newest first. Each line names the pull request that made the change.
+
+## December 2026
+
+- Search: Persian letters match Arabic ones (کتاب = كتاب), small words no longer hide a book, and a search test of 250 questions blocks a change that makes search worse. Titles that only name a kind of collection (رسائل, Selected works) are never joined without a person. (#236)
+- Public pages: search engines are given each book's own page and title; the catalogue, the sitemap, the book list and the scorecard give one book count; every address a record was given answers; the privacy page covers reader accounts; fonts come from Moon, not Google.
+- What readers do, day by day, for the Super Admin; a clear way from the catalogue to the editor. (#233, #234, #235)
+- Asteroid Belt sign-in page. (#230, #231, #232)
+- A work's address also works by its record id. (#229)
+
+## November 2026
+
+- One Moon account for the catalogue and the editor. (#228)
+- Links to the Library of Congress in batches, with preview and undo. (#195, #227)
+- The catalogue opens at once and its first results come from the server. (#186, #215 to #220, #224, #226)
+- Call numbers, accession numbers, barcodes and borrower cards from library sequences; pick slips. (#200, #201, #221, #223)
+- FOLIO linked data both ways, and Blue Core exchange. (#207, #208, #212, #222)
+- Arabic: labels for every BIBFRAME term Moon uses, and genre terms mapped to LCGFT, both open data. (#196, #202)
+- Open course of ten lessons, Moon's extension of BIBFRAME, open metadata page, public scorecard. (#197, #206, #213, #214)
+- Agent skills and two MCP tools. (#210, #211)
+- Lists, bulk change with preview and undo, library rules at save, nightly quality check, version history for acquisitions. (#188 to #193, #198, #199, #204, #205, #209)
+- Reader accounts, reading-room loans, availability on every book. (#180 to #183, #194)
+
+Older entries, before the move to pull requests:
+
 ## Version 2.5.0 - February 12, 2026
 
 ### 🎯 Major Updates

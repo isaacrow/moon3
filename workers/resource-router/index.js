@@ -109,6 +109,8 @@ export default {
     // is a web page, so label it as one.
     if ((url.pathname === '/resource' || url.pathname === '/resource/' || isSparql) && (response.headers.get('Content-Type') || '').startsWith('text/plain')) {
       response.headers.set('Content-Type', 'text/html; charset=utf-8');
+      // Supabase also forbids every style on them. These pages have no scripts, only their own style sheet.
+      if (!isSparql) response.headers.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
     }
     // The sitemap gets the same treatment: search engines expect XML to say it is XML. It is kept at the edge
     // for an hour (as the server asks), so a search engine reading it is never kept waiting on the server.
