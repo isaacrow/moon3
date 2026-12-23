@@ -93,6 +93,8 @@ export default {
       body: request.method === 'POST' ? await request.text() : undefined,
       headers: {
         Accept: request.headers.get('Accept') || '*/*',
+        // So the server can tell a robot from a reader when it counts searches (searchLoad.tsx).
+        ...(request.headers.get('User-Agent') ? { 'User-Agent': request.headers.get('User-Agent') } : {}),
         ...(request.method === 'POST' ? { 'Content-Type': request.headers.get('Content-Type') || (isMcp ? 'application/json' : 'application/sparql-query') } : {}),
         ...(isMcp && request.headers.get('X-Moon-Session') ? { 'X-Moon-Session': request.headers.get('X-Moon-Session') } : {}),
         ...(isMcp && request.headers.get('Mcp-Protocol-Version') ? { 'Mcp-Protocol-Version': request.headers.get('Mcp-Protocol-Version') } : {}),

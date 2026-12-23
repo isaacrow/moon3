@@ -117,6 +117,7 @@ import { sruTargets, sruUrl, sruSummary } from "./sru.tsx";
 import { reconcile, manifest } from "./reconcile.tsx";
 import { linkAuthorities, mirrorOutsideLinked, headingsOf, moonAuthorityId, authorityReport } from "./authorityLinking.tsx";
 import { relatedFrom, resolveRelated } from "./entityRelations.tsx";
+import { callerOf, cappedQuery, isLong, makeLoadCounter, makeSpeedCheck, type Door } from "./searchLoad.tsx";
 import { isBot, visitFrom, visitDay, parseVisitDay, visitorKey } from "./opacVisits.tsx";
 import { bookFactsOf, bookPageHtml, booksText, plainPageUrl } from "./seoPages.tsx";
 import { entityPageHtml, entityPlainUrl, moonEntitiesOf, namesEntity, parseEntityParam } from "./entityPages.tsx";
@@ -1072,6 +1073,26 @@ f.addEventListener('submit',async e=>{e.preventDefault();msg.textContent='';out.
 </script></body></html>`;
 }
 
+const searchedFast = makeSpeedCheck();
+const searchLoad = makeLoadCounter(async (rows) => {
+  const { error } = await (supabase as any).rpc('moon_count_searches', { p_rows: rows });
+  if (error) throw new Error(error.message);
+});
+/** Counts one public search, after the answer has gone (searchLoad.tsx). It never changes or delays the answer. */
+function countSearch(c: any, door: Door, query: string | undefined, long = isLong(query)) {
+  if (c.req.header('X-Moon-Session')) return; // staff
+  const job = (async () => {
+    const ua = c.req.header('user-agent') || '';
+    const ip = (c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || '').split(',')[0].trim();
+    const day = visitDay();
+    const caller = callerOf(ua);
+    // Address and browser together, never an address alone. Requests with no browser name share the Worker's address, so their speed says nothing.
+    const fast = caller !== 'unnamed' && searchedFast(await visitorKey(ip, ua, day, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || 'moon'));
+    await searchLoad.add({ day, door, caller, fast, long });
+  })().catch((e) => console.error('Search count error:', e));
+  try { (globalThis as any).EdgeRuntime?.waitUntil?.(job); } catch { /* not on Supabase: the promise still runs */ }
+}
+
 async function sparqlEndpoint(c: any) {
   const cors = { 'Access-Control-Allow-Origin': '*', Vary: 'Accept' };
   let query = c.req.query('query') || '';
@@ -1085,6 +1106,7 @@ async function sparqlEndpoint(c: any) {
     if (/text\/html/.test(c.req.header('Accept') || '')) return c.html(sparqlPage(), 200, { ...cors, 'Cache-Control': 'public, max-age=300' });
     return c.json({ error: 'A query is required: ?query=SELECT …', example: SPARQL_EXAMPLE }, 400, cors);
   }
+  countSearch(c, 'sparql', query, false);
   try {
     const result = await sparqlStore.runQuery(query, {
       format: c.req.query('format'), accept: c.req.header('Accept'), loadNTriples: loadPublishedNTriples,
@@ -2024,7 +2046,8 @@ const publicAuthority = (a: any) => ({ ...withUri(a), data: withoutOwners(a.data
 
 app.get("/make-server-49c0e13c/authorities", async (c) => {
   try {
-    const q = (c.req.query('q') || '').trim().slice(0, 200);
+    const q = cappedQuery(c.req.query('q')).trim();
+    if (q) countSearch(c, 'authorities', c.req.query('q'));
     const kind = c.req.query('kind') || null;
     if (kind && !AUTHORITY_KINDS.includes(kind)) return c.json({ error: KINDS_ERROR }, 400);
     const limit = Math.min(Math.max(Number(c.req.query('limit')) || 20, 1), 100);
@@ -2454,9 +2477,12 @@ app.get("/make-server-49c0e13c/opac/insights", async (c) => {
     if (!(await isAdminSession(c))) return c.json({ error: 'Super Admin session required' }, 403);
     const day = parseVisitDay(c.req.query('day'));
     const days = day ? 1 : Math.min(366, Math.max(1, Number(c.req.query('days')) || 30));
-    const { data, error } = await (supabase as any).rpc('moon_insight_stats', { p_today: day || visitDay(), p_days: days });
+    const [{ data, error }, load] = await Promise.all([
+      (supabase as any).rpc('moon_insight_stats', { p_today: day || visitDay(), p_days: days }),
+      (supabase as any).rpc('moon_search_load', { p_today: day || visitDay(), p_days: days }),
+    ]);
     if (error) throw new Error(error.message);
-    return c.json(data);
+    return c.json({ ...data, searchLoad: load.error ? [] : load.data });
   } catch (error) {
     console.error('OPAC insights error:', error);
     return c.json({ error: 'Could not read what readers do' }, 500);
@@ -2738,8 +2764,9 @@ app.get("/make-server-49c0e13c/records/search", async (c) => {
       c.header('Server-Timing', [`catalogue;dur=${Math.round(performance.now() - t0)}`, ...Object.entries(catalogueTimings).map(([k, v]) => `${k};dur=${v}`), `uptime;dur=${Math.round(performance.now())}`].join(', '));
       const params = new URL(c.req.url).searchParams;
       const { sel, sort, page } = readState(params);
-      const typed = (params.get('q') || '').slice(0, 200);
-      const text = (params.get('text') ?? typed).slice(0, 200);
+      const typed = cappedQuery(params.get('q'));
+      const text = cappedQuery(params.get('text') ?? typed);
+      countSearch(c, 'catalogue', params.get('q') || '');
       const lang = params.get('lang') === 'en' ? 'en' : 'ar';
       const found = foundWorks(works, text);
       const result = resultsPage(found.works, { sel, sort, page, grouped: params.get('group') !== '0', decisions, lang });
@@ -2774,7 +2801,8 @@ app.get("/make-server-49c0e13c/records/search", async (c) => {
       if (cataloger) docs = docs.filter((d) => d.record.cataloger === cataloger);
       const limit = Math.min(num(c.req.query('limit'), 20), 200);
       const offset = num(c.req.query('offset'), 0);
-      const query = (c.req.query('q') || '').slice(0, 200);
+      const query = cappedQuery(c.req.query('q'));
+      countSearch(c, 'search', c.req.query('q'));
       const all = searchDocs(docs, query, { matchWork, fuzzyMatchWork }, 0, 100000);
       const count = (key: (r: any) => string) => all.results.reduce((acc: Record<string, number>, x) => { const k = key(x.record); if (k) acc[k] = (acc[k] || 0) + 1; return acc; }, {});
       return c.json({

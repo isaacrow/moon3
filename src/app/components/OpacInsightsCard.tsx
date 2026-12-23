@@ -30,6 +30,8 @@ interface Insights {
   hours?: Record<string, number>;
   daily?: InsightDailyPoint[];
   actions?: Array<{ action: string; visitors: number; times: number }>;
+  /** Every public search, robots too (searchLoad.tsx); the rest of the card counts readers only. */
+  searchLoad?: Array<{ caller: 'browser' | 'robot' | 'unnamed'; door: string; searches: number; fast: number; long: number }>;
   depth?: { avgPages: number; onePageShare: number; avgSeconds: number };
 }
 
@@ -630,6 +632,26 @@ export function OpacInsightsCard({ isAr }: { isAr: boolean }) {
                       <div className="text-xs" style={{ color: '#475569' }}>{l}</div>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {(data.searchLoad || []).length > 0 && (
+                <div className="p-4" style={INNER}>
+                  <div className="text-sm font-bold" style={{ color: '#1a202c' }}>{t('من يستعمل البحث: قرّاء أم برامج؟', 'Who uses the search: readers or programs?')}</div>
+                  <div className="text-xs mb-2" style={{ color: '#475569' }}>{t('عدّ فقط، لا يُمنع أحد.', 'Counting only; nobody is refused.')}</div>
+                  <ul className="grid sm:grid-cols-2 gap-x-6 gap-y-1">
+                    {(data.searchLoad || []).map((r) => (
+                      <li key={`${r.caller}|${r.door}`} className="flex justify-between gap-3 text-sm" style={{ color: '#1e293b' }}>
+                        <span>
+                          {r.caller === 'browser' ? t('متصفح', 'Browser') : r.caller === 'robot' ? t('برنامج يعرّف نفسه', 'Program that says so') : t('بلا اسم', 'No name given')}
+                          {' · '}{r.door === 'catalogue' ? t('الفهرس', 'catalogue') : r.door === 'search' ? t('واجهة البحث', 'search API') : r.door === 'authorities' ? t('الأسماء', 'names') : 'SPARQL'}
+                        </span>
+                        <span className="text-xs tabular-nums shrink-0" style={{ color: '#475569' }}>
+                          {r.searches}×{r.fast ? ` · ${r.fast} ${t('أسرع من إنسان', 'faster than a person')}` : ''}{r.long ? ` · ${r.long} ${t('طويلة جداً', 'too long')}` : ''}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
 
