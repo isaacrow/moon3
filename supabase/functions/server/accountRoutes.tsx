@@ -37,7 +37,8 @@ const INVITE_PREFIX = "moon:invite:";
 
 // Set MOON_ADMIN_PASSWORD in the Supabase function secrets to change it.
 // Trimmed so a space or line break pasted into the dashboard doesn't lock the admin out.
-const ADMIN_PASSWORD = (Deno.env.get("MOON_ADMIN_PASSWORD") || "").trim() || "Eshak1996";
+// No built-in fallback: without the secret, the Super Admin cannot sign in (better than a password in the code).
+const ADMIN_PASSWORD = (Deno.env.get("MOON_ADMIN_PASSWORD") || "").trim();
 
 type AccountStatus = "pending" | "approved" | "rejected";
 export const ACCOUNT_ROLES = ["tester", "cataloger", "reviewer", "manuscripts"] as const;
@@ -345,7 +346,7 @@ export type StaffCheck =
 export async function checkStaff(identifier: string, password: string): Promise<StaffCheck> {
   const id = identifier.trim().toLowerCase();
   if (id === SUPER_ADMIN_USERNAME || id === SUPER_ADMIN_EMAIL) {
-    if (password.length > PASSWORD_MAX_LENGTH || !safeEqual(password, ADMIN_PASSWORD)) return { kind: "wrong", tryId: SUPER_ADMIN_USERNAME };
+    if (!ADMIN_PASSWORD || password.length > PASSWORD_MAX_LENGTH || !safeEqual(password, ADMIN_PASSWORD)) return { kind: "wrong", tryId: SUPER_ADMIN_USERNAME };
     return { kind: "ok", tryId: SUPER_ADMIN_USERNAME, username: SUPER_ADMIN_USERNAME, email: SUPER_ADMIN_EMAIL, role: "admin", user: SUPER_ADMIN_PUBLIC };
   }
   const account = await findAccount(id);
@@ -386,6 +387,10 @@ accountRoutes.post("/api/accounts/login", async (c) => {
     if (locked) return tooManyTries(c, locked, { status: "unknown" });
 
     if (isAdminLogin) {
+      if (!ADMIN_PASSWORD) {
+        console.error("[accounts] MOON_ADMIN_PASSWORD is not set; Super Admin sign-in is disabled.");
+        return c.json({ success: false, status: "unknown", message: "Super Admin sign-in is not configured." }, 503);
+      }
       if (password.length > PASSWORD_MAX_LENGTH || !safeEqual(password, ADMIN_PASSWORD)) {
         await countWrongTry(tries, scopes);
         return c.json({ success: false, status: "unknown", message: "Invalid password for Super Admin account." }, 401);
