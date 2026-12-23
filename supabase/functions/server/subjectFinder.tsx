@@ -4,8 +4,9 @@
  * summary, contents, people; weighted so rare words count more: TF-IDF with cosine similarity, Arabic folded
  * and the article removed), and ranks the subjects those neighbours carry. The cataloguer picks; nothing is
  * added by itself. Each suggestion says which nearby records use it.
- * No imports: the server passes the records; the tests run it in Node.
+ * The server passes the records; the tests run it in Node.
  */
+import { arabicLetters } from './arabicLetters.tsx';
 
 export interface FinderRecord { id: string; title: string; text: string; subjects: Array<{ label: string; uri?: string; type?: string }> }
 export interface SubjectSuggestion { label: string; uri?: string; type?: string; score: number; records: Array<{ id: string; title: string }> }
@@ -17,7 +18,7 @@ const STOP = new Set([
 
 /** Words of a text, folded: Arabic letter forms and diacritics, ال/al-, case. */
 export function words(s: string): string[] {
-  return String(s || "")
+  return arabicLetters(String(s || ""))
     .replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/[ؤئ]/g, "ء")
     .normalize("NFKD").replace(/[̀-ًͯ-ٰٕـ]/g, "")
     .toLowerCase()

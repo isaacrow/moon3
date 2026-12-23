@@ -47,8 +47,8 @@ jobs:
       - name: Type check the server
         run: npm run typecheck:server
 
-      # The catalogue search test (src/opac/searchBenchmark.ts): 200 questions against the live catalogue, with the
-      # results page's own search. Published as /search-test.json and on the scorecard; a measure, never a gate.
+      # The catalogue search test (src/opac/searchBenchmark.ts): 250 questions against the live catalogue, with the
+      # results page's own search. Published as /search-test.json and on the scorecard; a measure (npm test holds the gate, test/searchGate.test.ts, on a kept copy).
       - name: Search test
         continue-on-error: true
         timeout-minutes: 5

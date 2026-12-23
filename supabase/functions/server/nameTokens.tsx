@@ -3,12 +3,13 @@
  * Pure and free of the browser: the catalogue's record reader (opacWork.tsx) uses it to tell when a statement of
  * responsibility and a linked heading name the same author, on the page and on the server alike.
  */
+import { arabicLetters } from './arabicLetters.tsx';
 
 const AR_DIACRITICS = /[ً-ٰٟـ]/g;
 
 /** Words of a name, folded: no diacritics, alef/yaa/taa marbuta unified, "al-"/"ال" dropped, Latin accents gone. */
 export function nameTokens(name: string): string[] {
-  const s = (name || '')
+  const s = arabicLetters(name || '')
     .normalize('NFKD').replace(/[̀-ͯ]/g, '')
     .replace(AR_DIACRITICS, '')
     .replace(/[إأآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')

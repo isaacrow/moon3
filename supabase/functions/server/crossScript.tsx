@@ -24,7 +24,7 @@ const ARABIC_PREFIX = /^(?:[وفبك]?ال|لل)(?=[ء-ي]{2,})/;
 
 /** The key of one Arabic word. */
 function arabicKey(word: string): string {
-  const w = [...word.replace(/[ً-ٰٟـ]/g, '').replace(ARABIC_PREFIX, '')];
+  const w = [...arabicLetters(word).replace(/[ً-ٰٟـ]/g, '').replace(ARABIC_PREFIX, '')];
   let out = '';
   w.forEach((ch, i) => {
     // و and ي are consonants (Karawan كروان, Yahya يحيى) at the start or before an alif; long vowels
@@ -75,7 +75,7 @@ const words = (text: string) => text.split(/[^\p{L}\p{M}\-ʻʼʾʿ‘’'`]+/u).
 /** The keys of every word of the texts. */
 export function crossKeys(...texts: unknown[]): Set<string> {
   const out = new Set<string>();
-  for (const t of texts) if (typeof t === 'string') for (const w of words(t)) for (const k of ARABIC.test(w) ? arabicKeys(w) : [crossKey(w)]) if (k.length >= 2) out.add(k);
+  for (const t of texts) if (typeof t === 'string') for (const w of words(arabicLetters(t))) for (const k of ARABIC.test(w) ? arabicKeys(w) : [crossKey(w)]) if (k.length >= 2) out.add(k);
   return out;
 }
 
@@ -95,3 +95,4 @@ export function crossScriptMatch(query: string, keys: Set<string>, textHasArabic
   if (!wanted.length || Math.max(...wanted.map((k) => k.length)) < 3) return false;
   return wanted.every((k) => keys.has(k));
 }
+import { arabicLetters } from './arabicLetters.tsx';

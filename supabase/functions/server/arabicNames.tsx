@@ -9,6 +9,7 @@
  * that compare forms written differently (ابن/بن/ibn/b., al-/ال, عبد الرحمن/عبدالرحمن, hamza, diacritics),
  * scores how well two forms name the same person, and proposes the variant forms an entity should carry.
  */
+import { arabicLetters } from './arabicLetters.tsx';
 
 const ARABIC = /[؀-ۿ]/;
 const TASHKEEL = /[ً-ْٰـ]/g;
@@ -29,7 +30,7 @@ export interface NameParts {
 
 /** Arabic letters folded as people type them interchangeably. */
 export function foldArabic(s: string): string {
-  return s.replace(TASHKEEL, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي');
+  return arabicLetters(s).replace(TASHKEEL, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي');
 }
 
 /** Romanization folded to plain letters: ā → a, ḥ → h, ʻ ʼ removed, lower case. */

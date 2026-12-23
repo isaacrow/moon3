@@ -10,6 +10,7 @@
  * 
  * (Pure deterministic authority lookup - NO synthetic AI generation)
  */
+import { arabicLetters } from '../../supabase/functions/server/arabicLetters.tsx';
 
 export interface IraqiAuthorRecord {
   id: string;
@@ -456,7 +457,7 @@ export const VERIFIED_IRAQI_AUTHORS: IraqiAuthorRecord[] = [
 
 export function normalizeArabicSearchText(str: string): string {
   if (!str) return '';
-  return str
+  return arabicLetters(str)
     .replace(/[أإآء]/g, 'ا')
     .replace(/ة/g, 'ه')
     .replace(/ى/g, 'ي')

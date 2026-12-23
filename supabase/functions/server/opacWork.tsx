@@ -6,6 +6,7 @@
  * from the page's service; the only difference is that the address entity URIs are built on is a parameter
  * (the page passes its own origin + /entity).
  */
+import { arabicLetters } from './arabicLetters.tsx';
 import { normalizeForOpac } from './opacNormalizeGraph.tsx';
 import { namesAgree } from './nameTokens.tsx';
 import { nodeToCopy, hasCopyData } from './itemCopies.tsx';
@@ -19,7 +20,7 @@ import { isRelationTerm, LC_RELATIONSHIP, readWorkRelations, relationWords } fro
  */
 export function normalizeArabic(text: string): string {
   if (!text) return '';
-  return text
+  return arabicLetters(text)
     .toLowerCase()
     .replace(/[\u064B-\u065F\u0670]/g, '') // remove tashkeel / harakat
     .replace(/[إأآا]/g, 'ا') // normalize alef variants

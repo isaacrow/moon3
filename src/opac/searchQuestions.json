@@ -1,5 +1,5 @@
 {
- "about": "The catalogue search test: questions a reader would type, and the books that should come back in the first 10 results (any of them counts). Hand-written, plus ISBNs and rough titles generated from the catalogue on 26 November 2026 and then kept as they are, so the score can be compared over time. An empty expect means nothing should be found.",
+ "about": "The catalogue search test: questions a reader would type, and the books that should come back in the first 10 results (any of them counts). Hand-written, plus ISBNs and rough titles generated from the catalogue on 26 November 2026 and then kept as they are, so the score can be compared over time. An empty expect means nothing should be found. On 24 December 2026, 50 Arabic questions were added (Persian-keyboard letters, spellings, plurals, publishers), so the score from that day is out of 250.",
  "questions": [
   {
    "q": "The epic of Gilgamesh",
@@ -1441,6 +1441,362 @@
    "expect": [
     "ideals and realities of islam."
    ]
+  },
+  {
+   "q": "أولاد حارتنا نجيب محفوظ",
+   "kind": "author+title",
+   "expect": [
+    "أولاد حارتنا"
+   ]
+  },
+  {
+   "q": "اصداء السيرة الذاتيه",
+   "kind": "spelling",
+   "expect": [
+    "أصداء السيرة"
+   ]
+  },
+  {
+   "q": "اصداء السیرة الذاتیة",
+   "kind": "persian letters",
+   "expect": [
+    "أصداء السيرة"
+   ]
+  },
+  {
+   "q": "علی الوردی",
+   "kind": "persian letters",
+   "expect": [
+    "نظرية المعرفة عند ابن خلدون"
+   ]
+  },
+  {
+   "q": "محمود درویش",
+   "kind": "persian letters",
+   "expect": [
+    "لا أريد لهذه القصيدة"
+   ]
+  },
+  {
+   "q": "نجیب محفوظ",
+   "kind": "persian letters",
+   "expect": [
+    "أولاد حارتنا",
+    "أصداء السيرة",
+    "palace walk"
+   ]
+  },
+  {
+   "q": "دعاء الکروان",
+   "kind": "persian letters",
+   "expect": [
+    "دعاء الكروان"
+   ]
+  },
+  {
+   "q": "فی الشعر الجاهلی",
+   "kind": "persian letters",
+   "expect": [
+    "في الشعر الجاهلي"
+   ]
+  },
+  {
+   "q": "نظریة المعرفة",
+   "kind": "persian letters",
+   "expect": [
+    "نظرية المعرفة عند ابن خلدون"
+   ]
+  },
+  {
+   "q": "الریف المصری",
+   "kind": "persian letters",
+   "expect": [
+    "دعاء الكروان"
+   ]
+  },
+  {
+   "q": "البندقیة وغصن الزیتون",
+   "kind": "persian letters",
+   "expect": [
+    "البندقية وغصن الزيتون"
+   ]
+  },
+  {
+   "q": "محمد اقبال",
+   "kind": "cross-script",
+   "expect": [
+    "Mā warāʼa"
+   ]
+  },
+  {
+   "q": "محیی الدین بن عربی",
+   "kind": "persian letters",
+   "expect": [
+    "Fuṣūṣ al-ḥikam"
+   ]
+  },
+  {
+   "q": "المیرداماد",
+   "kind": "persian letters",
+   "expect": [
+    "القبسات"
+   ]
+  },
+  {
+   "q": "ابو نواس",
+   "kind": "spelling",
+   "expect": [
+    "Abī Nuwās"
+   ]
+  },
+  {
+   "q": "مير داماد",
+   "kind": "spelling",
+   "expect": [
+    "القبسات"
+   ]
+  },
+  {
+   "q": "محمد باقر الميرداماد",
+   "kind": "author",
+   "expect": [
+    "القبسات"
+   ]
+  },
+  {
+   "q": "الفلسفة الاسلامية الشيعية",
+   "kind": "subject",
+   "expect": [
+    "القبسات"
+   ]
+  },
+  {
+   "q": "مخطوطات إسلامية",
+   "kind": "subject",
+   "expect": [
+    "القبسات"
+   ]
+  },
+  {
+   "q": "الشعر العربي في فلسطين",
+   "kind": "subject",
+   "expect": [
+    "لا أريد لهذه القصيدة"
+   ]
+  },
+  {
+   "q": "الرواية العربية مصر",
+   "kind": "subject",
+   "expect": [
+    "أولاد حارتنا",
+    "دعاء الكروان"
+   ]
+  },
+  {
+   "q": "روايات عربية",
+   "kind": "plural",
+   "expect": [
+    "أولاد حارتنا",
+    "دعاء الكروان"
+   ]
+  },
+  {
+   "q": "قصائد محمود درويش",
+   "kind": "plural",
+   "expect": [
+    "لا أريد لهذه القصيدة"
+   ]
+  },
+  {
+   "q": "الأديب المصري",
+   "kind": "plural",
+   "expect": [
+    "أصداء السيرة"
+   ]
+  },
+  {
+   "q": "أدباء مصريون",
+   "kind": "words",
+   "expect": [
+    "أصداء السيرة"
+   ]
+  },
+  {
+   "q": "الجاهلية",
+   "kind": "words",
+   "expect": [
+    "في الشعر الجاهلي"
+   ]
+  },
+  {
+   "q": "ابن خلدون عبد الرحمن بن محمد",
+   "kind": "subject",
+   "expect": [
+    "نظرية المعرفة عند ابن خلدون"
+   ]
+  },
+  {
+   "q": "عبدالرحمن بن محمد ابن خلدون",
+   "kind": "spelling",
+   "expect": [
+    "نظرية المعرفة عند ابن خلدون"
+   ]
+  },
+  {
+   "q": "حسين طه",
+   "kind": "author",
+   "expect": [
+    "دعاء الكروان",
+    "في الشعر الجاهلي",
+    "الوعد الحق"
+   ]
+  },
+  {
+   "q": "محفوظ، نجيب",
+   "kind": "author",
+   "expect": [
+    "أولاد حارتنا",
+    "أصداء السيرة",
+    "palace walk"
+   ]
+  },
+  {
+   "q": "دار الشروق",
+   "kind": "publisher",
+   "expect": [
+    "أولاد حارتنا",
+    "أصداء السيرة"
+   ]
+  },
+  {
+   "q": "دار المعارف",
+   "kind": "publisher",
+   "expect": [
+    "دعاء الكروان"
+   ]
+  },
+  {
+   "q": "الدار المصرية اللبنانية",
+   "kind": "publisher",
+   "expect": [
+    "في الشعر الجاهلي"
+   ]
+  },
+  {
+   "q": "الهيئة المصرية العامة للكتاب",
+   "kind": "publisher",
+   "expect": [
+    "الوعد الحق"
+   ]
+  },
+  {
+   "q": "رياض الريس",
+   "kind": "publisher",
+   "expect": [
+    "البندقية وغصن الزيتون",
+    "Ka-zahr"
+   ]
+  },
+  {
+   "q": "كروان",
+   "kind": "words",
+   "expect": [
+    "دعاء الكروان"
+   ]
+  },
+  {
+   "q": "غصن زيتون",
+   "kind": "words",
+   "expect": [
+    "البندقية وغصن الزيتون"
+   ]
+  },
+  {
+   "q": "وعد الحق",
+   "kind": "words",
+   "expect": [
+    "الوعد الحق"
+   ]
+  },
+  {
+   "q": "سيرة نجيب محفوظ",
+   "kind": "words",
+   "expect": [
+    "أصداء السيرة"
+   ]
+  },
+  {
+   "q": "درويش القصيدة",
+   "kind": "author+title",
+   "expect": [
+    "لا أريد لهذه القصيدة"
+   ]
+  },
+  {
+   "q": "طه حسين الوعد الحق",
+   "kind": "author+title",
+   "expect": [
+    "الوعد الحق"
+   ]
+  },
+  {
+   "q": "الوردي ابن خلدون",
+   "kind": "author+title",
+   "expect": [
+    "نظرية المعرفة عند ابن خلدون"
+   ]
+  },
+  {
+   "q": "دُعَاءُ الكَرَوَان",
+   "kind": "spelling",
+   "expect": [
+    "دعاء الكروان"
+   ]
+  },
+  {
+   "q": "البندقيه وغصن الزيتون",
+   "kind": "spelling",
+   "expect": [
+    "البندقية وغصن الزيتون"
+   ]
+  },
+  {
+   "q": "نظريه المعرفه عند بن خلدون",
+   "kind": "spelling",
+   "expect": [
+    "نظرية المعرفة عند ابن خلدون"
+   ]
+  },
+  {
+   "q": "أولاد حارتنة",
+   "kind": "typo",
+   "expect": [
+    "أولاد حارتنا"
+   ]
+  },
+  {
+   "q": "ديفيد هيرست",
+   "kind": "author",
+   "expect": [
+    "البندقية وغصن الزيتون"
+   ]
+  },
+  {
+   "q": "نزار قباني",
+   "kind": "cross-script",
+   "expect": [
+    "Arabian Love Poems"
+   ]
+  },
+  {
+   "q": "نظرية النسبية",
+   "kind": "nothing held",
+   "expect": []
+  },
+  {
+   "q": "علی خامنئی",
+   "kind": "nothing held",
+   "expect": []
   }
  ]
 }

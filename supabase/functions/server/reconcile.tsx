@@ -4,6 +4,7 @@
  * to Moon's people, places and topics (mooon.site/resource/agent|place|topic/<id>).
  * The search is passed in, so this is tested without a database.
  */
+import { arabicLetters } from './arabicLetters.tsx';
 
 export type ReconKind = "agent" | "place" | "topic";
 export interface ReconEntry { id: string; kind: ReconKind | string; label: string; variants: string[] }
@@ -17,7 +18,7 @@ const TYPES: { id: ReconKind; name: string }[] = [
 
 /** Compares names the way the authority file does: no diacritics, alef/hamza and taa marbuta folded. */
 export function normalizeName(s: string): string {
-  return s.normalize("NFKD").replace(/[̀-ًͯ-ٰٟ]/g, "")
+  return arabicLetters(s).normalize("NFKD").replace(/[̀-ًͯ-ٰٟ]/g, "")
     .replace(/[أإآٱ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/ـ/g, "")
     .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }

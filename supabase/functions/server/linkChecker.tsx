@@ -7,8 +7,9 @@
  * - Same link, two entities: two of Moon's entities point at the same LC / VIAF / Wikidata address, so one of
  *   the links is wrong or the two entities are one.
  * - Gone at the source: LC or Wikidata no longer has the record (the cache marks it missing).
- * No imports: the server passes the entities and cached labels; the tests run it in Node.
+ * The server passes the entities and cached labels; the tests run it in Node.
  */
+import { arabicLetters } from './arabicLetters.tsx';
 
 export interface CheckEntity { id: string; kind: string; label: string; variants: string[]; sameAs: string[] }
 export interface CachedName { uri: string; source: string; labels: Array<{ value: string; lang?: string }>; missing?: boolean }
@@ -25,7 +26,7 @@ export const canonicalLink = (u: string) => u.trim().replace(/^https?:\/\/(www\.
 
 /** The significant words of a name, folded (Arabic letter forms, diacritics, ال/al-, dates and punctuation out). */
 export function nameWords(s: string): string[] {
-  return String(s || "")
+  return arabicLetters(String(s || ""))
     .replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/[ؤئ]/g, "ء")
     .normalize("NFKD").replace(/[̀-ًͯ-ٰٕـʻʼʿʾ'’]/g, "")
     .toLowerCase()

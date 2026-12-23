@@ -88,3 +88,18 @@ test('decisions are stored one per pair, newest wins, and can be cleared', async
   assert.ok(applyDecision([], { a: 'x', b: '<script>', verdict: 'same' }, 'ali', 't').error);
   assert.deepEqual(parseDecisions('[{"a":"p","b":"q","verdict":"maybe"}]'), []);
 });
+
+test('a title that only names a kind of collection is never joined by itself, even for one writer', () => {
+  for (const title of ['رسائل', 'مجموع', 'الأعمال الكاملة', 'مختارات شعرية']) {
+    const p = scorePair(w('a', title, 'الجاحظ'), w('b', title, 'الجاحظ'));
+    assert.equal(p.verdict, 'unsure', title);
+    assert.equal(p.gate, 'collection', title);
+  }
+  assert.equal(scorePair(w('a', 'Selected poems', 'Darwish, Mahmoud'), w('b', 'Selected Poems', 'Darwish, Mahmoud')).verdict, 'unsure');
+  assert.equal(scorePair(w('a', 'ديوان', 'المتنبي'), w('b', 'ديوان', 'المتنبي')).verdict, 'same', 'one poet, one ديوان');
+  assert.equal(scorePair(w('a', 'رسائل إخوان الصفا', 'إخوان الصفا'), w('b', 'رسائل إخوان الصفا', 'إخوان الصفا')).verdict, 'same', 'a full title is not generic');
+});
+
+test('a title typed on a Persian keyboard is the same title', () => {
+  assert.equal(titleKey('کتاب العین'), titleKey('كتاب العين'));
+});

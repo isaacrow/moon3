@@ -27,9 +27,9 @@ test('the score: found within the first 10 results, by the first one, by kind; a
   assert.deepEqual(r.byKind.find((k) => k.kind === 'title'), { kind: 'title', questions: 2, found: 2, first: 1 });
 });
 
-test('the question file: 200 questions, each with a kind, and expected titles as text', () => {
+test('the question file: 250 questions, each with a kind, and expected titles as text', () => {
   const { questions } = JSON.parse(readFileSync(new URL('../src/opac/searchQuestions.json', import.meta.url), 'utf8'));
-  assert.equal(questions.length, 200);
+  assert.equal(questions.length, 250);
   for (const q of questions) {
     assert.ok(typeof q.q === 'string' && q.q.trim(), 'a question');
     assert.ok(typeof q.kind === 'string' && q.kind);
