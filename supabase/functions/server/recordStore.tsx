@@ -11,6 +11,7 @@
  * Records keep the shape the app has always received from the key-value table, plus `version`.
  */
 
+import { publicMetadata } from "./catalogueRecord.tsx";
 import * as kv from "./kv_store.tsx";
 import { getClient } from "./db.tsx";
 
@@ -73,7 +74,7 @@ function fromPublishedRow(row: any): StoredRecord {
     id: row.id,
     title: row.title,
     document: row.document,
-    metadata: row.metadata || {},
+    metadata: publicMetadata(row.metadata),
     status: "complete",
     cataloger: row.cataloger ?? undefined,
     createdAt: row.created_at,

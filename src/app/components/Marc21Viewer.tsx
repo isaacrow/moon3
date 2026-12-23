@@ -20,6 +20,7 @@ import {
 import { generateMARC } from "../services/marcGenerator";
 import { bibframeToMarc } from "../../services/marc/bibframeToMarc";
 import { toIso2709, toMarcXml, toMrk } from "../../services/marc/marcRecord";
+import type { MarcSource } from "../../services/marc/marcSource";
 import { usePreferredNames } from "../utils/preferredNames";
 
 // ===== MARC Field Category Definitions =====
@@ -128,9 +129,11 @@ interface Marc21ViewerProps {
   /** The record's validated BIBFRAME graph (the editor's W3C build); the MARC record is made from it. */
   w3cJsonLd?: { "@graph": any[] } | null;
   recordId?: string;
+  /** The MARC the record was imported from, when it was. */
+  marcSource?: MarcSource | null;
 }
 
-export function Marc21Viewer({ workData, instanceData, theme: BM, isLegacy, w3cJsonLd, recordId }: Marc21ViewerProps) {
+export function Marc21Viewer({ workData, instanceData, theme: BM, isLegacy, w3cJsonLd, recordId, marcSource }: Marc21ViewerProps) {
   const { t, i18n } = useTranslation();
   const isRtl = i18n.language === "ar";
 
@@ -273,6 +276,21 @@ export function Marc21Viewer({ workData, instanceData, theme: BM, isLegacy, w3cJ
 
   return (
     <div className={containerClass} style={isFullscreen ? { background: isLegacy ? "#f0f0f5" : "#0f172a" } : undefined}>
+      {marcSource && !isFullscreen && (
+        <details className="rounded-2xl p-4 mb-4 text-xs" style={{ background: BM.cardBg, border: `1px solid ${BM.cardBorder}`, color: BM.text }}>
+          <summary className="cursor-pointer font-bold">
+            {isRtl ? "سجل مارك الأصلي كما وصل" : "The original MARC, as it arrived"}
+            {marcSource.file ? ` (${marcSource.file})` : ""}
+            {marcSource.lost.length ? (isRtl ? ` · لم يُنقل: ${marcSource.lost.length}` : ` · not carried over: ${marcSource.lost.length}`) : ""}
+          </summary>
+          <p className="mt-2" style={{ color: BM.textDim }}>
+            {isRtl ? "يراه المفهرسون فقط، ولا يُنشر." : "Seen by cataloguers only, never published."}
+            {marcSource.marcOnly.length ? (isRtl ? ` حقول تُحفظ بمارك فقط: ${marcSource.marcOnly.join("، ")}.` : ` Kept as MARC only: ${marcSource.marcOnly.join(", ")}.`) : ""}
+          </p>
+          {marcSource.lost.length > 0 && <ul className="mt-2 list-disc ps-5">{marcSource.lost.map((l, i) => <li key={i} dir="auto">{l}</li>)}</ul>}
+          <pre dir="ltr" className="mt-2 p-3 rounded-xl overflow-auto max-h-72 font-mono whitespace-pre-wrap" style={{ background: BM.accentGlow }}>{marcSource.mrk}</pre>
+        </details>
+      )}
       {/* ===== HEADER ===== */}
       <div className="rounded-2xl p-5 mb-4" style={{
         background: BM.cardBg,

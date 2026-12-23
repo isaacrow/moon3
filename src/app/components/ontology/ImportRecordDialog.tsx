@@ -8,7 +8,7 @@ import React, { useState } from 'react';
 import { Upload, FileJson, FileCode, FileText, X } from 'lucide-react';
 import { importBibframe, ImportFormat } from '../../../services/bibframeImport';
 import { readMarcFile } from '../../../services/marc/marcRecord';
-import { marcToBibframe, ImportedMarcRecord } from '../../../services/marc/marcToBibframe';
+import { marcReport, marcSourceOf, readImport, type ImportedWithSource, type MarcSource } from '../../../services/marc/marcSource';
 import { importMarcBatch, BatchResult } from '../../../services/marc/marcBatch';
 import { AuthorityReportPanel } from './AuthorityReportPanel';
 import { searchBlueCore, importFromBlueCore, BlueCoreHit } from '../../../services/blueCore';
@@ -20,7 +20,7 @@ import { useAuth } from '../../contexts/AuthContext';
 interface ImportRecordDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  onImport: (workData: any, instanceData: any, itemData?: any) => void;
+  onImport: (workData: any, instanceData: any, itemData?: any, marcSource?: MarcSource) => void;
 }
 
 export function ImportRecordDialog({ isOpen, onClose, onImport }: ImportRecordDialogProps) {
@@ -28,7 +28,7 @@ export function ImportRecordDialog({ isOpen, onClose, onImport }: ImportRecordDi
   const [fileContent, setFileContent] = useState<string>('');
   const [fileType, setFileType] = useState<'jsonld' | 'xml' | 'rdf' | 'marc' | null>(null);
   // MARC files (.mrc, .mrk, MARCXML) can hold many records, e.g. a Koha export; the cataloger picks one.
-  const [marcRecords, setMarcRecords] = useState<ImportedMarcRecord[]>([]);
+  const [marcRecords, setMarcRecords] = useState<ImportedWithSource[]>([]);
   const [marcIndex, setMarcIndex] = useState(0);
   // FOLIO Data Export's linked-data file (BIBFRAME JSON Lines, one Instance a line); the cataloger picks one.
   const [folioRecords, setFolioRecords] = useState<FolioLdRecord[]>([]);
@@ -37,6 +37,9 @@ export function ImportRecordDialog({ isOpen, onClose, onImport }: ImportRecordDi
   const { user, username } = useAuth();
   const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
   const [batchResult, setBatchResult] = useState<BatchResult | null>(null);
+  // What the chosen MARC record holds that Moon keeps only as MARC, or cannot carry.
+  const chosenMarc = marcRecords[marcIndex];
+  const report = React.useMemo(() => (chosenMarc ? marcReport(chosenMarc.source) : null), [chosenMarc]);
 
   // SRU copy cataloguing (other library catalogues)
   const [sruTargets, setSruTargets] = useState<SruTargetInfo[]>([{ id: 'lc', name: 'Library of Congress' }]);
@@ -44,7 +47,7 @@ export function ImportRecordDialog({ isOpen, onClose, onImport }: ImportRecordDi
   const [sruIndex, setSruIndex] = useState<SruIndex>('keyword');
   const [sruQuery, setSruQuery] = useState('');
   const [sruBusy, setSruBusy] = useState(false);
-  const [sruResult, setSruResult] = useState<{ total: number; records: ImportedMarcRecord[] } | null>(null);
+  const [sruResult, setSruResult] = useState<{ total: number; records: ImportedWithSource[] } | null>(null);
   React.useEffect(() => { if (isOpen) listSruTargets().then(setSruTargets).catch(() => {}); }, [isOpen]);
   const handleSruSearch = async () => {
     setSruBusy(true);
@@ -142,7 +145,7 @@ export function ImportRecordDialog({ isOpen, onClose, onImport }: ImportRecordDi
       // MARC: binary or MarcEdit files by extension, MARCXML by its namespace.
       if (extension === 'mrc' || extension === 'mrk' || extension === 'marc' || /loc\.gov\/MARC21\/slim/.test(content.slice(0, 2000))) {
         try {
-          const records = readMarcFile(bytes).map(marcToBibframe);
+          const records = readMarcFile(bytes).map(readImport);
           if (!records.length) throw new Error('No MARC records in this file.');
           setFileType('marc');
           setMarcRecords(records);
@@ -167,7 +170,7 @@ export function ImportRecordDialog({ isOpen, onClose, onImport }: ImportRecordDi
       if (fileType === 'marc') {
         const chosen = marcRecords[marcIndex];
         if (!chosen) { setError('No MARC record to import.'); return; }
-        onImport(chosen.work, chosen.instance, chosen.item);
+        onImport(chosen.work, chosen.instance, chosen.item, marcSourceOf(chosen.source, selectedFile?.name));
         onClose();
         return;
       }
@@ -285,7 +288,7 @@ export function ImportRecordDialog({ isOpen, onClose, onImport }: ImportRecordDi
                 {sruResult.records.map((r, i) => (
                   <div key={i} role="listitem" className="flex items-center gap-2 p-2 rounded-xl bg-black/30 border border-white/10">
                     <div className="flex-1 min-w-0 text-sm text-white truncate" dir="auto" title={r.title}>{r.title}</div>
-                    <button type="button" onClick={() => { onImport(r.work, r.instance, r.item); onClose(); }}
+                    <button type="button" onClick={() => { onImport(r.work, r.instance, r.item, marcSourceOf(r.source, sruTargets.find((x) => x.id === sruTarget)?.name)); onClose(); }}
                       className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-500 cursor-pointer">Copy</button>
                   </div>
                 ))}
@@ -376,6 +379,13 @@ export function ImportRecordDialog({ isOpen, onClose, onImport }: ImportRecordDi
               >
                 {marcRecords.map((r, i) => <option key={i} value={i}>{i + 1}. {r.title}</option>)}
               </select>
+              {report && (
+                <div className="mt-2 text-xs text-white/80 space-y-1" role="status">
+                  <div>{report.lost.length ? `Not carried over (${report.lost.length}):` : 'Every field comes back when this record is exported.'} The original MARC is kept with the record.</div>
+                  {report.lost.length > 0 && <ul className="list-disc ps-5 max-h-28 overflow-auto">{report.lost.map((l, i) => <li key={i} dir="auto">{l}</li>)}</ul>}
+                  {report.marcOnly.length > 0 && <div>Kept as MARC only, not described in BIBFRAME: {report.marcOnly.join(', ')}</div>}
+                </div>
+              )}
               {/* A whole Koha export at once: each record is checked for duplicates and saved as its own record. */}
               {marcRecords.length > 1 && !batchResult && (
                 <button
@@ -416,6 +426,11 @@ export function ImportRecordDialog({ isOpen, onClose, onImport }: ImportRecordDi
               </div>
               {batchResult.saved.some((s) => s.status === 'pending-review') && (
                 <div>New records wait for review before they appear in the catalogue.</div>
+              )}
+              {batchResult.losses.length > 0 && (
+                <details><summary className="cursor-pointer">{batchResult.losses.length} saved with something Moon could not carry (the original MARC is kept with each)</summary>
+                  <ul className="mt-1 list-disc ps-5 max-h-40 overflow-auto">{batchResult.losses.map((l) => <li key={l.id} dir="auto">{l.title}: {l.lost.join('; ')}</li>)}</ul>
+                </details>
               )}
               {batchResult.duplicates.length > 0 && (
                 <details><summary className="cursor-pointer">Skipped as duplicates</summary>

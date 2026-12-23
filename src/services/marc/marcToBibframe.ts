@@ -71,7 +71,10 @@ function hubOf(titleField: DataField, titleCode: 'a' | 't', nameField?: DataFiel
 }
 
 /** Tags Moon reads into BIBFRAME (and 880, read with the field it pairs); every other data field is kept. */
-const MAPPED = /^(010|020|022|024|035|040|043|050|082|1(00|10|11|30)|24[05]|246|250|26[04]|300|33[678]|490|50[0-6]|52[01]|540|546|58[68]|6(00|10|11|30|48|50|51|53|55)|7(00|10|11|30)|8(00|10|11|30)|856|880)$/;
+export const MAPPED = /^(010|020|022|024|035|040|043|050|082|1(00|10|11|30)|24[05]|246|250|26[04]|300|33[678]|490|50[0-6]|52[01]|540|546|58[68]|6(00|10|11|30|48|50|51|53|55)|7(00|10|11|30)|8(00|10|11|30)|856|880)$/;
+
+/** Fields whose Arabic form (their 880) is read into BIBFRAME beside the romanized one. Any other 880 is kept as MARC. */
+const READS_880 = /^(245|246|250|260|264|490|[17](00|10|11))$/;
 
 /** Mapped, but with subfields BIBFRAME does not hold here; kept as well (see above). */
 export const PARTLY_MAPPED = /^(020|082|250|260|502|505|856)$/;
@@ -345,6 +348,17 @@ export function marcToBibframe(r: MarcRecord): ImportedMarcRecord {
   // Fields Moon maps only in part (020 $q $c, 082 prime marks, 250 $b, 260 as it was, 502 $b-$d, 505 $t $r, 856 $d $f $z …) are kept too: on export the kept
   // field is used while it still says what the record says (see bibframeToMarc), else Moon's own is.
   const kept = r.fields.filter((f): f is DataField => !isControl(f) && (!MAPPED.test(f.tag) || PARTLY_MAPPED.test(f.tag))).map((f) => toMarcKey(f, /^$/));
+  // Arabic forms Moon does not read (880 of a subject, a note, a uniform title …) are kept with the field they pair,
+  // so the pair goes back out together. An 880 that pairs nothing ($6 500-00) is kept by itself.
+  for (const f of data(r, '880')) {
+    const [, tag, n] = sub(f, '6').match(/^(\d{3})-(\d+)/) || [];
+    if (!tag) { kept.push(toMarcKey(f, /^$/)); continue; }
+    const base = n === '00' ? undefined : data(r, tag).find((x) => sub(x, '6').startsWith(`880-${n}`));
+    if (base && READS_880.test(tag) && !(tag.startsWith('7') && sub(base, 't')) && linked(base) === f && (/^[17]/.test(tag) || data(r, tag)[0] === base || /^(246|26[04]|490)$/.test(tag))) continue;
+    const baseKey = base && toMarcKey(base, /^$/);
+    if (baseKey && !kept.includes(baseKey)) kept.push(baseKey);
+    kept.push(toMarcKey(f, /^$/));
+  }
   if (kept.length) instance['moonext:marcField'] = kept;
 
   for (const node of [work, instance]) for (const k of Object.keys(node)) if (node[k] === undefined) delete node[k];
