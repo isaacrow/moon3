@@ -30,10 +30,19 @@ import {
   Copy, ExternalLink, Settings, RefreshCw, Plus, X, Home,
   Orbit, 
   Sliders, LayoutGrid, List, Lock, Box,
-  Trash2, History
+  Trash2, History, Send, ChevronDown, Check
 } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "./ui/dropdown-menu";
+
+/** The material types' names in Arabic (the templates carry English names). */
+const TEMPLATE_NAMES_AR: Record<string, string> = {
+  'monograph-complete': 'كتاب', serial: 'دورية', manuscript: 'مخطوط', music: 'موسيقى', map: 'مواد خرائطية', 'still-image': 'صورة / طابع',
+};
 import { motion, AnimatePresence } from "motion/react";
 import moonLogoWhite from "../../assets/white.png";
+import { readAppWallpaper, saveAppWallpaper, nextAppWallpaper, type AppWallpaper } from "../utils/appWallpaper";
+
+const AsteroidBeltPlanet = React.lazy(() => import("./AsteroidBeltPlanet"));
 
 // ===== OFFICIAL BIBFRAME 3.0.1 ONTOLOGY (from bibframe.rdf) =====
 
@@ -79,9 +88,21 @@ import { saveRecord, getAllRecordsLocal, getRecordById, RecordConflictError, toS
 import { deriveRecord } from "../../services/deriveRecord";
 import { reportEditing, reportStoppedEditing, type ActiveEditor } from "../utils/recordEditing";
 import { EditingWarning } from "./EditingWarning";
+import { LivePresence } from "./LivePresence";
+import { LiveCursors } from "./LiveCursors";
+import { FolioSendDialog } from "./FolioSendDialog";
+import { saveChecks, checksText } from "../../services/saveChecks";
+import { LiveFieldPresence } from "./LiveFieldPresence";
+import { connectLiveRoom, type LiveRoomHandle } from "../utils/liveRoom";
+import { otherPeople, type LivePeer } from "../utils/livePeers";
 import { RecordCoverPanel } from "./RecordCoverPanel";
 import { CopiesPanel } from "./CopiesPanel";
 import { RomanizePanel } from "./RomanizePanel";
+import { MajmuPanel } from "./MajmuPanel";
+import { SubjectFinderPanel } from "./SubjectFinderPanel";
+import { MaqamPanel, isMusic } from "./MaqamPanel";
+import { SIMPLE_FIELDS, readSimpleMode, writeSimpleMode, isPractice, keepPractice } from "../utils/editorModes";
+import { LICENCES } from "../../../supabase/functions/server/licence.tsx";
 import { ItemCopy, nodeToCopy, copyToNode } from "../../services/itemCopies";
 import { findIsbn, uploadCover } from "../utils/recordCovers";
 import { RecordCommentsContext, useRecordComments } from "./FieldComments";
@@ -151,7 +172,7 @@ import { type SaveStatus, BMCard, BMEntitySection, BMFieldWrapper, BMSaveStatus,
 
 // ============================== TYPES ==============================
 
-type OutputTab = "editor" | "history" | "jsonld" | "w3c-jsonld" | "rdf-xml" | "turtle" | "ntriples" | "marc" | "marc21-viewer" | "triples" | "opac" | "mindmap" | "validation" | "relationships" | "authority-graph" | "discovery" | "scriptshifter" | "lc-cutter" | "ai-engine" | "hubs" | "remerge-marc" | "marva-tools";
+type OutputTab = "editor" | "marc-editor" | "history" | "jsonld" | "w3c-jsonld" | "rdf-xml" | "turtle" | "ntriples" | "marc" | "marc21-viewer" | "triples" | "opac" | "mindmap" | "validation" | "relationships" | "authority-graph" | "discovery" | "scriptshifter" | "lc-cutter" | "ai-engine" | "hubs" | "remerge-marc" | "marva-tools";
 type MarvaLoadType = "work-instance" | "work-only" | "instance-only" | "hub-only" | "item-only";
 
 // ============================== FIELD TEMPLATE TYPE ==============================
@@ -181,6 +202,9 @@ interface WolfMoonProps {
   onReloadRecord?: (record: BIBFRAMERecord) => void;
   /** Opens a new record derived from this one (a new edition or a translation of the same Work). */
   onDerive?: (derived: { work: any; instance: any }) => void;
+  /** A new record chosen in Technical services > New record: its template, and the choice kept in metadata. */
+  initialTemplate?: string;
+  materialChoice?: { materialType: string; carrierKind: string; rare: boolean } | null;
 }
 
 
@@ -189,7 +213,7 @@ interface WolfMoonProps {
 // (supabase/functions/server/profiles.tsx) are also what the server's publish gate checks.
 type LcDefault = { "@id": string; "rdfs:label": string };
 const LC_TEMPLATE_DEFAULTS = Object.fromEntries(
-  ["monograph-complete", "manuscript", "serial", "music", "map"].map((id) => [id, profileDefaults(PROFILES[id])]),
+  ["monograph-complete", "manuscript", "serial", "music", "map", "still-image"].map((id) => [id, profileDefaults(PROFILES[id])]),
 );
 
 
@@ -219,7 +243,7 @@ const LC_TEMPLATE_DEFAULTS = Object.fromEntries(
 // ============================== MAIN COMPONENT ==============================
 
 export default function WolfMoon({
-  onBack, initialWork, initialInstance, initialRecord, onRecordSaved, onRestoreDraft, onReloadRecord, onDerive
+  onBack, initialWork, initialInstance, initialRecord, onRecordSaved, onRestoreDraft, onReloadRecord, onDerive, initialTemplate, materialChoice
 }: WolfMoonProps) {
   const { t, i18n } = useTranslation();
   const { username, user } = useAuth();
@@ -227,16 +251,10 @@ export default function WolfMoon({
   const [language, setLanguage] = useState<"en" | "ar">(i18n.language as "en" | "ar");
 
   // ===== GLASS THEME =====
-  // ===== 3D BACKGROUND TOGGLE =====
+  // ===== 3D WALLPAPER TOGGLE (Spline 3D / Asteroid Belt Planet / Off) =====
   type StudioBgColor = "black" | "gray";
-  const [show3dBackground, setShow3dBackground] = useState<boolean>(() => {
-    try {
-      const stored = localStorage.getItem("moon_wolf_3d_bg");
-      return stored !== null ? stored === "true" : true;
-    } catch {
-      return true;
-    }
-  });
+  const [bgMode, setBgMode] = useState<AppWallpaper>(readAppWallpaper);
+  const show3dBackground = bgMode !== "off";
 
   const [studioBgColor, setStudioBgColor] = useState<StudioBgColor>(() => {
     try {
@@ -249,11 +267,9 @@ export default function WolfMoon({
   });
 
   const toggle3dBackground = () => {
-    setShow3dBackground(prev => {
-      const next = !prev;
-      try {
-        localStorage.setItem("moon_wolf_3d_bg", String(next));
-      } catch {}
+    setBgMode(prev => {
+      const next = nextAppWallpaper(prev);
+      saveAppWallpaper(next);
       return next;
     });
   };
@@ -273,11 +289,16 @@ export default function WolfMoon({
   const [mindmapView, setMindmapView] = useState<"classic" | "solar">("solar");
 
   // ===== TEMPLATE SELECTION =====
-  const [selectedTemplate, setSelectedTemplate] = useState<string>("monograph-complete");
+  const [selectedTemplate, setSelectedTemplate] = useState<string>(() => (initialTemplate && getTemplate(initialTemplate) ? initialTemplate : (initialRecord?.metadata as any)?.templateId && getTemplate((initialRecord?.metadata as any).templateId) ? (initialRecord?.metadata as any).templateId : "monograph-complete"));
   const template = useMemo(() => getTemplate(selectedTemplate) || MONOGRAPH_COMPLETE_TEMPLATE, [selectedTemplate]);
 
   // ===== ACTIVE TAB =====
-  const [activeTab, setActiveTab] = useState<OutputTab>("editor");
+  const [activeTab, setActiveTab] = useState<OutputTab>(() => {
+    try {
+      if (localStorage.getItem("moon-open-tab") === "marc-editor") { localStorage.removeItem("moon-open-tab"); return "marc-editor"; }
+    } catch { /* private window */ }
+    return "editor";
+  });
   const [coverUrl, setCoverUrl] = useState<string | undefined>((initialRecord?.metadata as any)?.coverUrl);
   // A cover picked on a new record before its first save; uploaded by handleSave once it has an id.
   const [pendingCover, setPendingCover] = useState<File | null>(null);
@@ -308,6 +329,18 @@ export default function WolfMoon({
   // Possible duplicates the cataloger already chose to save anyway, so later saves don't ask again.
   const acceptedDuplicatesRef = useRef<Set<string>>(new Set());
   const [otherEditors, setOtherEditors] = useState<ActiveEditor[]>([]);
+  // Catalogers in this record's live room right now (empty while live editing is off).
+  const [livePeople, setLivePeople] = useState<LivePeer[]>([]);
+  const [livePeers, setLivePeers] = useState<Record<string, LivePeer>>({});
+  const [liveRoom, setLiveRoom] = useState<LiveRoomHandle | null>(null);
+  // Whether to draw the others' cursors (remembered in this browser only).
+  const [showLiveCursors, setShowLiveCursors] = useState<boolean>(() => {
+    try { return localStorage.getItem("moon_live_cursors_hidden") !== "1"; } catch { return true; }
+  });
+  const toggleLiveCursors = () => setShowLiveCursors((on) => {
+    try { localStorage.setItem("moon_live_cursors_hidden", on ? "1" : "0"); } catch { /* private window */ }
+    return !on;
+  });
   // Comments on this record's fields (review v2); none until the record has been saved.
   const recordComments = useRecordComments(storageId);
 
@@ -337,7 +370,7 @@ export default function WolfMoon({
   const [fieldViewMode, setFieldViewMode] = useState<'both' | 'categories' | 'standard' | 'marc'>(() => {
     try {
       const saved = localStorage.getItem("moon-field-view-mode");
-      return saved === "standard" || saved === "both" || saved === "marc" ? saved : "categories";
+      return saved === "standard" || saved === "both" ? saved : "categories";
     } catch {
       return "categories";
     }
@@ -377,8 +410,9 @@ export default function WolfMoon({
     if (saveStatus !== "unsaved") return;
     let last = "";
     const writeDraft = () => {
-      // A save clears the draft; never write it back afterwards.
-      if (saveStatusRef.current !== "unsaved") return;
+      // A save clears the draft; never write it back afterwards. Practice keeps no draft: restored later, it
+      // would become a real new record.
+      if (saveStatusRef.current !== "unsaved" || isPractice(initialRecord as any)) return;
       try {
         const draft: WolfMoonDraft = {
           record: {
@@ -435,6 +469,15 @@ export default function WolfMoon({
   const [showAuthoritySearch, setShowAuthoritySearch] = useState(false);
   const [showImportDialog, setShowImportDialog] = useState(false);
   const [showDeriveMenu, setShowDeriveMenu] = useState(false);
+  const [showFolio, setShowFolio] = useState(false);
+  // Learning (S22): practice on a copy (saves stay in this browser), and simple mode (few fields).
+  const practice = isPractice(initialRecord as any);
+  // The description's licence (S23): CC0 unless the record came from somewhere with other terms.
+  const [licence, setLicence] = useState<string>(() => String((initialRecord?.metadata as any)?.license || "cc0"));
+  const [simpleMode, setSimpleMode] = useState(readSimpleMode);
+  const toggleSimple = () => setSimpleMode((on) => { writeSimpleMode(!on); return !on; });
+  // The "should fix" list the cataloger already chose to save with, so the same list is not asked again.
+  const acceptedChecksRef = useRef("");
   const [showIraqiAuthorityModal, setShowIraqiAuthorityModal] = useState(false);
 
   const handleInsertIraqiAuthor = (author: any, targetType: 'author' | 'contributor' | 'subject' = 'author') => {
@@ -551,6 +594,7 @@ export default function WolfMoon({
           const data = await res.json();
           if (data.success && Array.isArray(data.templates) && data.templates.length > 0) {
             setSavedFieldTemplates(data.templates);
+            knownTemplateIds.current = data.templates.map((t: any) => t.id);
             localStorage.setItem(FIELD_TEMPLATES_KEY, JSON.stringify(data.templates));
           } else if (data.success && data.templates.length === 0) {
             // Backend is empty — seed it with any localStorage templates
@@ -585,19 +629,31 @@ export default function WolfMoon({
     toast.success(t("restoreAll"));
   }, [t]);
 
+  // The template ids this browser's copy holds, so a save never removes a template someone added meanwhile.
+  const knownTemplateIds = useRef<string[]>([]);
+  useEffect(() => { if (!knownTemplateIds.current.length) knownTemplateIds.current = savedFieldTemplates.map((t: any) => t.id); }, [savedFieldTemplates]);
   const persistFieldTemplates = useCallback((templates: FieldTemplate[]) => {
     setSavedFieldTemplates(templates);
     localStorage.setItem(FIELD_TEMPLATES_KEY, JSON.stringify(templates));
-    // Persist to backend (fire-and-forget with error logging)
+    // Each template has an owner and a version: the server keeps what this save may change and answers with
+    // the list as it now is (and what it refused: another's template, or an older copy).
     fetch(TEMPLATES_API, {
       method: "PUT",
-      // The session header: only signed-in catalogers change the shared templates.
       headers: moonHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ templates }),
-    }).then(res => {
-      if (!res.ok) console.log("Backend field template save failed:", res.status);
+      body: JSON.stringify({ templates, known: knownTemplateIds.current }),
+    }).then(async (res) => {
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) { console.log("Backend field template save failed:", res.status); return; }
+      setSavedFieldTemplates(data.templates);
+      localStorage.setItem(FIELD_TEMPLATES_KEY, JSON.stringify(data.templates));
+      knownTemplateIds.current = data.templates.map((t: any) => t.id);
+      for (const r of data.refused || []) {
+        toast.error(r.reason === "stale"
+          ? (language === "ar" ? `لم يُحفظ القالب «${r.name || r.id}»: عُدّل بعد أن فتحته. فُتحت النسخة الأحدث.` : `Template "${r.name || r.id}" was not saved: it was changed after you opened it. The newer version is loaded.`)
+          : (language === "ar" ? `القالب «${r.name || r.id}» لصاحبه أو للمسؤول العام فقط؛ لم يُغيَّر.` : `Template "${r.name || r.id}" belongs to its owner or the Super Admin; it was not changed.`));
+      }
     }).catch(err => console.log("Backend field template save error:", err));
-  }, []);
+  }, [language]);
 
   // ===== LANGUAGE TOGGLE =====
   const toggleLanguage = useCallback(() => {
@@ -1264,7 +1320,13 @@ export default function WolfMoon({
           catalogingLanguage: language, descriptionConventions: "rda",
           catalogingInterface: "Wolf Moon",
           resourceType: `Wolf Moon (${template.name})`,
-          templateId: selectedTemplate, recordId, uriSet,
+          templateId: selectedTemplate, recordId, uriSet, license: licence,
+          // The kind of material chosen when the record was started (kept through later saves).
+          ...(materialChoice || ((initialRecord?.metadata as any)?.materialType ? {
+            materialType: (initialRecord?.metadata as any).materialType,
+            carrierKind: (initialRecord?.metadata as any).carrierKind,
+            rare: (initialRecord?.metadata as any).rare,
+          } : {})),
           ontologyVersion: BF_ONTOLOGY_VERSION,
           createdAt: initialRecord?.metadata?.createdAt || new Date().toISOString(),
           catalogerId: username || "anonymous",
@@ -1276,7 +1338,8 @@ export default function WolfMoon({
       // The server decides the final status from the signed-in user's session.
       // Before a duplicate goes in: is this book already catalogued (same ISBN, LCCN or title)?
       if (overwriteVersion === undefined) {
-        const duplicates = (await checkDuplicates(record)).filter((d) => !acceptedDuplicatesRef.current.has(d.id));
+        // A practice copy is the real record's twin: comparing it with the catalogue would only find itself.
+        const duplicates = practice ? [] : (await checkDuplicates(record)).filter((d) => !acceptedDuplicatesRef.current.has(d.id));
         if (duplicates.length) {
           const why = (r: string) => (language === "ar"
             ? ({ isbn: "نفس ردمك ISBN", lccn: "نفس رقم LCCN", title: "نفس العنوان" } as Record<string, string>)[r]
@@ -1291,6 +1354,40 @@ export default function WolfMoon({
           }
           duplicates.forEach((d) => acceptedDuplicatesRef.current.add(d.id));
         }
+
+        // The checks before a save, in three levels (Phase 13 S17): "must" stops the save, "should" asks
+        // first (once for the same list), "note" is shown and never in the way.
+        const checks = saveChecks(workData, instanceData);
+        const ar = language === "ar";
+        const must = checks.filter((c) => c.level === "must");
+        if (must.length) {
+          toast.error(ar ? "لا يمكن الحفظ بعد" : "Cannot save yet", { description: checksText(must, ar) });
+          setSaveStatus("unsaved");
+          return;
+        }
+        const should = checks.filter((c) => c.level === "should");
+        const shouldKey = should.map((c) => c.field).join(",");
+        if (should.length && shouldKey !== acceptedChecksRef.current) {
+          const ok = window.confirm(ar
+            ? `ينقص التسجيلة ما يُتوقع في كل تسجيلة مشتركة:\n\n${checksText(should, true)}\n\nهل تريد الحفظ على أي حال؟`
+            : `This record is missing what every shared record is expected to have:\n\n${checksText(should, false)}\n\nSave anyway?`);
+          if (!ok) {
+            setSaveStatus("unsaved");
+            return;
+          }
+          acceptedChecksRef.current = shouldKey;
+        }
+        const notes = checks.filter((c) => c.level === "note");
+        if (notes.length) toast.message(ar ? "لجعل التسجيلة أفضل" : "To make the record better", { description: checksText(notes, ar) });
+      }
+      if (practice) {
+        // Practice: every check above has run; the record stays in this browser and never reaches the catalogue.
+        keepPractice({ id: recordId, title, savedAt: new Date().toISOString(), from: String((initialRecord?.metadata as any)?.practiceFrom || ""), document: toServerDocument(record) });
+        clearDraft();
+        setSaveStatus("saved");
+        toast.success(language === "ar" ? "تمرين: فُحصت التسجيلة وحُفظت في هذا المتصفح فقط" : "Practice: checked and kept in this browser only",
+          { description: language === "ar" ? "لم يصل شيء إلى الفهرس." : "Nothing reached the catalogue." });
+        return;
       }
       let saved;
       try {
@@ -1319,6 +1416,12 @@ export default function WolfMoon({
       clearDraft();
       const initialStatus = saved.status || "complete";
       setSaveStatus("saved");
+      if (saved.ruleWarnings?.length) {
+        // The library's own checks (ISBN check digit, LCCN form, duplicates) that only warn.
+        toast.warning(language === "ar" ? "قواعد المكتبة: تنبيه" : "Library rules: worth a look", {
+          description: saved.ruleWarnings.map((w) => (language === "ar" ? w.ar : w.en)).join(" · "), duration: 12000,
+        });
+      }
       if (saved.publishBlocked?.length) {
         // The Super Admin's save went through but the record is not published until it is complete.
         const list = saved.publishBlocked.map((m) => (language === "ar" ? m.ar : m.en)).join(language === "ar" ? "، " : ", ");
@@ -1386,6 +1489,17 @@ export default function WolfMoon({
       leave();
     };
   }, [storageId, username, language]);
+
+  // The live room: who else has this record open, the moment they open or close it.
+  useEffect(() => {
+    if (!storageId || !username) return;
+    const room = connectLiveRoom(storageId, (state) => {
+      setLivePeople(otherPeople(state, username));
+      setLivePeers(state.peers);
+    });
+    setLiveRoom(room);
+    return () => { room.stop(); setLiveRoom(null); setLivePeople([]); setLivePeers({}); };
+  }, [storageId, username]);
 
   const loadLatestVersion = async () => {
     if (!storageIdRef.current) return;
@@ -1460,8 +1574,8 @@ export default function WolfMoon({
         color: isClassic ? "#111827" : "#ffffff",
       }}
     >
-      {/* ===== 1. INTERACTIVE 3D SPLINE SCENE BACKGROUND ===== */}
-      {show3dBackground && (
+      {/* ===== 1. INTERACTIVE 3D WALLPAPER BACKGROUND (Spline 3D / Asteroid Belt Planet) ===== */}
+      {bgMode === "spline" && (
         <div
           className="fixed inset-0 z-0 overflow-hidden pointer-events-auto"
           style={{ top: '-10%', height: '120%' }}
@@ -1482,15 +1596,37 @@ export default function WolfMoon({
           />
         </div>
       )}
+      {bgMode === "asteroid" && (
+        <div className="fixed inset-0 z-0 overflow-hidden pointer-events-auto">
+          <React.Suspense fallback={<div className="w-full h-full bg-black" />}>
+            <AsteroidBeltPlanet
+              height="100vh"
+              interactive={true}
+              shatter={false}
+              params={{ center: [0.58, 0.48], size: 0.94 }}
+              className="w-full h-full"
+            />
+          </React.Suspense>
+        </div>
+      )}
 
       {/* ===== 2. FROSTED GLASS / SLEEK STUDIO BACKDROP OVERLAY ===== */}
-      {show3dBackground ? (
+      {bgMode === "spline" ? (
         <div
           className="fixed inset-0 z-0 pointer-events-none"
           style={{
             background: 'rgba(255, 255, 255, 0.40)',
             backdropFilter: 'blur(20px)',
             WebkitBackdropFilter: 'blur(20px)',
+          }}
+        />
+      ) : bgMode === "asteroid" ? (
+        <div
+          className="fixed inset-0 z-0 pointer-events-none"
+          style={{
+            background: 'rgba(6, 9, 19, 0.28)',
+            backdropFilter: 'blur(6px)',
+            WebkitBackdropFilter: 'blur(6px)',
           }}
         />
       ) : (
@@ -1535,6 +1671,45 @@ export default function WolfMoon({
                 </span>
               </h1>
             </div>
+            {/* The kind of material (template): one menu instead of a row of buttons. */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="group glass-bubble-pill hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white cursor-pointer shadow-xl shrink-0"
+                  title={language === "ar" ? "نوع المادة" : "Kind of material"}
+                >
+                  {TEMPLATE_ICONS[selectedTemplate] || <BookOpen className="h-3.5 w-3.5" />}
+                  <span>{language === "ar" ? (TEMPLATE_NAMES_AR[selectedTemplate] || template.name) : template.name}</span>
+                  <ChevronDown className="h-3 w-3 opacity-70 transition-transform duration-200 group-data-[state=open]:rotate-180" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="start"
+                sideOffset={8}
+                className="w-60 rounded-2xl border-white/20 bg-slate-900/85 text-white backdrop-blur-xl shadow-2xl p-1.5"
+                style={{ direction: language === "ar" ? "rtl" : "ltr" }}
+              >
+                <DropdownMenuLabel className="text-[11px] font-bold uppercase tracking-wider text-white/60">
+                  {language === "ar" ? "نوع المادة" : "Kind of material"}
+                </DropdownMenuLabel>
+                {getAllTemplates().map((tmpl, i) => {
+                  const isSelected = selectedTemplate === tmpl.id;
+                  return (
+                    <DropdownMenuItem
+                      key={tmpl.id}
+                      onSelect={() => setSelectedTemplate(tmpl.id)}
+                      className={`moon-menu-item flex items-center gap-2 rounded-xl px-2.5 py-2 text-sm font-bold cursor-pointer text-white focus:bg-white/15 focus:text-white ${isSelected ? "bg-white/20" : ""}`}
+                      style={{ animationDelay: `${i * 35}ms` }}
+                    >
+                      <span className="shrink-0">{TEMPLATE_ICONS[tmpl.id] || <BookOpen className="h-4 w-4" />}</span>
+                      <span className="flex-1">{language === "ar" ? (TEMPLATE_NAMES_AR[tmpl.id] || tmpl.name) : tmpl.name}</span>
+                      {isSelected && <Check className="h-4 w-4 text-emerald-300" />}
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
 
           {/* Center: The Dynamic Notch (True Centered in Column 2, will NEVER collide) */}
@@ -1603,10 +1778,26 @@ export default function WolfMoon({
               type="button"
               onClick={toggle3dBackground}
               className={`glass-bubble-pill hover:scale-105 active:scale-95 transition-all flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold cursor-pointer shrink-0 ${show3dBackground ? 'text-cyan-300' : 'text-white/60'}`}
-              title={show3dBackground ? (language === "ar" ? "إيقاف الخلفية ثلاثية الأبعاد (3D)" : "Turn 3D background OFF") : (language === "ar" ? "تشغيل الخلفية ثلاثية الأبعاد (3D)" : "Turn 3D background ON")}
+              title={
+                bgMode === "spline"
+                  ? (language === "ar" ? "Spline 3D (انقر للتبديل إلى الكوكب الحلقي)" : "Spline 3D (Click to switch to Asteroid Belt Planet)")
+                  : bgMode === "asteroid"
+                    ? (language === "ar" ? "الكوكب الحلقي 3D (انقر لإيقاف الخلفية ثلاثية الأبعاد)" : "Asteroid Belt Planet (Click to turn 3D background OFF)")
+                    : (language === "ar" ? "الخلفية ثلاثية الأبعاد معطّلة (انقر للتبديل إلى Spline 3D)" : "3D background OFF (Click to switch to Spline 3D)")
+              }
             >
-              <Box className={`h-3.5 w-3.5 ${show3dBackground ? 'text-cyan-300' : 'text-white/40'}`} />
-              <span>{show3dBackground ? (language === "ar" ? "3D مفعّل" : "3D ON") : (language === "ar" ? "3D معطّل" : "3D OFF")}</span>
+              {bgMode === "asteroid" ? (
+                <Orbit className="h-3.5 w-3.5 text-cyan-300" />
+              ) : (
+                <Box className={`h-3.5 w-3.5 ${show3dBackground ? 'text-cyan-300' : 'text-white/40'}`} />
+              )}
+              <span>
+                {bgMode === "spline"
+                  ? (language === "ar" ? "3D مفعّل" : "3D Spline")
+                  : bgMode === "asteroid"
+                    ? (language === "ar" ? "الكوكب الحلقي" : "Asteroid 3D")
+                    : (language === "ar" ? "3D معطّل" : "3D OFF")}
+              </span>
             </button>
 
             {/* Background Color Toggle (When 3D is OFF: Only Black #000000 & Gray #666666, White Removed) */}
@@ -1642,30 +1833,6 @@ export default function WolfMoon({
 
         {/* ===== ROW 2: TEMPLATES & RECORD CONTROLS (UNIFIED ON A SINGLE LINE WITH DIVIDER) ===== */}
         <div className="max-w-7xl mx-auto flex items-center justify-center gap-1.5 flex-nowrap overflow-x-auto scrollbar-none pt-2 pb-1.5 border-t border-white/10">
-          <span className="text-[11px] font-bold text-white/60 uppercase tracking-wider mr-1 shrink-0">
-            Templates:
-          </span>
-          {getAllTemplates().map(tmpl => {
-            const isSelected = selectedTemplate === tmpl.id;
-            return (
-              <button
-                type="button"
-                key={tmpl.id}
-                onClick={() => setSelectedTemplate(tmpl.id)}
-                className={`glass-bubble-pill flex items-center gap-1.5 px-3 py-1 text-xs font-bold transition-all duration-200 cursor-pointer shrink-0 ${
-                  isSelected
-                    ? "bg-white/35 border-white text-white shadow-xl scale-[1.02] ring-1 ring-white/50"
-                    : "text-white/85 hover:text-white hover:bg-white/20 border-white/20"
-                }`}
-              >
-                {TEMPLATE_ICONS[tmpl.id]}
-                <span>{tmpl.name}</span>
-              </button>
-            );
-          })}
-
-          {/* Divider Line (The "line between them") */}
-          <div className="h-5 w-px bg-white/30 mx-1.5 shrink-0" />
 
           {/* Record Title input with Save Status indicator */}
           <div className="flex items-center gap-1.5 glass-bubble-pill px-2.5 py-1 text-xs shrink-0">
@@ -1747,6 +1914,50 @@ export default function WolfMoon({
             <span>{t("import")}</span>
           </button>
 
+          {/* Open this record in the public catalogue (OPAC), as readers see it: its published version. */}
+          {!practice && (
+            <button
+              type="button"
+              disabled={!storageId}
+              onClick={() => {
+                if (!storageId) return;
+                // The site root (mooon.site/ or a subfolder), from the editor's own address (…/moon/).
+                const root = window.location.pathname.replace(/(moon|dashboard|editor)\/.*$/, "").replace(/[^/]*$/, "");
+                window.open(`${root}opac.html?work=${encodeURIComponent(storageId)}`, "_blank", "noopener");
+              }}
+              title={!storageId
+                ? (language === "ar" ? "احفظ التسجيلة أولاً" : "Save the record first")
+                : (language === "ar" ? "افتح التسجيلة في الفهرس العام كما يراها القراء (النسخة المنشورة)" : "Open the record in the public catalogue as readers see it (the published version)")}
+              className="glass-bubble-pill hover:scale-105 active:scale-95 transition-all flex items-center gap-1 px-2.5 py-1 text-xs font-bold cursor-pointer text-white shrink-0 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:scale-100"
+            >
+              <ExternalLink className="h-3 w-3 text-sky-200" />
+              <span>{language === "ar" ? "افتح في الفهرس العام" : "Open in OPAC"}</span>
+            </button>
+          )}
+
+          {/* Simple mode (S22): only the fields a language expert needs. */}
+          <button
+            type="button"
+            onClick={toggleSimple}
+            aria-pressed={simpleMode}
+            title={language === "ar" ? "الوضع المبسط: الحقول الأساسية وحدها" : "Simple mode: the main fields only"}
+            className={`glass-bubble-pill hover:scale-105 active:scale-95 transition-all flex items-center gap-1 px-2.5 py-1 text-xs font-bold cursor-pointer text-white shrink-0 ${simpleMode ? "ring-2 ring-white/70" : ""}`}
+          >
+            <span>{language === "ar" ? (simpleMode ? "مبسّط ✓" : "مبسّط") : (simpleMode ? "Simple ✓" : "Simple")}</span>
+          </button>
+
+          {/* Send to FOLIO: MARC + Instance, or Instance only (the record must be saved and published) */}
+          {!practice && <button
+            type="button"
+            onClick={() => setShowFolio(true)}
+            title={language === "ar" ? "أرسل التسجيلة المنشورة إلى FOLIO" : "Send the published record to FOLIO"}
+            className="glass-bubble-pill hover:scale-105 active:scale-95 transition-all flex items-center gap-1 px-2.5 py-1 text-xs font-bold cursor-pointer text-white shrink-0"
+          >
+            <Send className="h-3 w-3 text-emerald-300" />
+            <span>FOLIO</span>
+          </button>}
+          {showFolio && <FolioSendDialog recordId={recordId} rtl={language === "ar"} onClose={() => setShowFolio(false)} />}
+
           {/* Field Manager (Restricted to Super Admin Isaac) */}
           <button
             type="button"
@@ -1789,6 +2000,8 @@ export default function WolfMoon({
             { key: "turtle" as OutputTab, icon: <Code className="h-3.5 w-3.5" />, label: t("turtle"), color: "#a78bfa" },
             { key: "ntriples" as OutputTab, icon: <FileText className="h-3.5 w-3.5" />, label: t("nTriples"), color: "#fb923c" },
             { key: "marc21-viewer" as OutputTab, icon: <BookOpen className="h-3.5 w-3.5" />, label: "MARC 21 View", color: "#f43f5e" },
+            // Cataloguing in MARC 21, converted to BIBFRAME live: its own tab beside the BIBFRAME editor.
+            { key: "marc-editor" as OutputTab, icon: <Code className="h-3.5 w-3.5" />, label: language === "ar" ? "محرر مارك 21" : "MARC 21 Editor", color: "#60a5fa" },
             // A record has a history once it has been saved.
             ...(storageIdRef.current ? [{ key: "history" as OutputTab, icon: <History className="h-3.5 w-3.5" />, label: language === "ar" ? "السجل" : "History", color: "#fbbf24" }] : [])
           ]).map(tab => {
@@ -1819,7 +2032,8 @@ export default function WolfMoon({
       </nav>
 
       {/* ===== MAIN CONTENT ===== */}
-      <div className="flex-1 overflow-auto p-6 relative"
+      {/* data-live-root: the area where live cursors are shared (fields inside carry data-live-field). */}
+      <div data-live-root="" className="flex-1 overflow-auto p-6 relative"
         style={{
           background: isClassic
             ? "#ffffff"
@@ -1841,8 +2055,27 @@ export default function WolfMoon({
         </div>
         )}
 
+        <LivePresence
+          people={livePeople}
+          language={language}
+          light={isLight}
+          cursorsShown={showLiveCursors}
+          onToggleCursors={toggleLiveCursors}
+        />
+        <LiveCursors room={liveRoom} peers={livePeers} myUsername={username || ""} show={showLiveCursors} />
+        <LiveFieldPresence room={liveRoom} peers={livePeers} myUsername={username || ""} language={language} />
         <EditingWarning editors={otherEditors} language={language} />
 
+        {practice && (
+          <div role="status" className="mb-3 rounded-2xl px-4 py-3 text-sm text-white flex flex-wrap items-center gap-3"
+            style={{ background: "rgba(245,158,11,0.25)", border: "1px solid rgba(253,230,138,0.6)" }} dir={language === "ar" ? "rtl" : "ltr"}>
+            <b>{language === "ar" ? "تمرين" : "Practice"}</b>
+            <span className="flex-1 min-w-[14rem]">{language === "ar"
+              ? "هذه نسخة من تسجيلة حقيقية للتمرين. جرّب ما شئت: الحفظ يفحص التسجيلة ويحفظها في هذا المتصفح فقط، ولا يصل شيء إلى الفهرس."
+              : "This is a copy of a real record to practise on. Try anything: Save checks the record and keeps it in this browser only; nothing reaches the catalogue."}</span>
+            <a href="/learn.html" target="_blank" rel="noreferrer" className="underline">{language === "ar" ? "الدروس" : "Lessons"}</a>
+          </div>
+        )}
         {activeTab === "editor" && (
           // Cover, copies and romanization side by side (one column on narrow screens), so they take one row.
           <div className="mb-4 grid grid-cols-1 gap-3 lg:grid-cols-3 items-stretch [&>*]:min-w-0 [&>*>*]:h-full">
@@ -1859,6 +2092,33 @@ export default function WolfMoon({
               <RomanizePanel work={workData} instance={instanceData} language={language}
                 onApply={(w, inst) => { setWorkData(w); setInstanceData(inst); setSaveStatus("unsaved"); }} />
             </div>
+            <div>
+              <MajmuPanel work={workData} language={language} onChange={(w) => { setWorkData(w); setSaveStatus("unsaved"); }} />
+            </div>
+            <div>
+              <SubjectFinderPanel work={workData} instance={instanceData} recordId={storageId} language={language}
+                onAdd={(subject) => { setWorkData((prev: any) => ({ ...prev, "bf:subject": [...(Array.isArray(prev["bf:subject"]) ? prev["bf:subject"] : prev["bf:subject"] ? [prev["bf:subject"]] : []), subject] })); setSaveStatus("unsaved"); }} />
+            </div>
+            <div>
+              <div className="p-3 space-y-1.5" style={{ borderRadius: 16, background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.25)' }} dir={language === "ar" ? "rtl" : "ltr"}>
+                <label className="flex items-center gap-2 text-sm font-bold text-white">
+                  {language === "ar" ? "ترخيص الوصف" : "Licence of this description"}
+                  <select value={licence} onChange={(e) => { setLicence(e.target.value); setSaveStatus("unsaved"); }}
+                    className="ms-auto rounded-lg px-2.5 py-1.5 text-xs text-white outline-none [&>option]:text-slate-900"
+                    style={{ background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.2)' }}>
+                    {LICENCES.map((l) => <option key={l.id} value={l.id}>{language === "ar" ? l.ar : l.en}</option>)}
+                  </select>
+                </label>
+                <p className="text-[11px] text-white/60">{language === "ar"
+                  ? "بيانات مون مفتوحة بترخيص CC0. غيّره فقط إن جاء الوصف من مصدر له شروط أخرى؛ «لا يُعاد نشره» يُبقي التسجيلة خارج التنزيل الشامل وSPARQL."
+                  : "Moon's data is open under CC0. Change this only if the description came from a source with other terms; \"Not for redistribution\" keeps the record out of the bulk downloads and SPARQL."}</p>
+              </div>
+            </div>
+            {isMusic(workData) && (
+              <div>
+                <MaqamPanel work={workData} language={language} onChange={(w) => { setWorkData(w); setSaveStatus("unsaved"); }} />
+              </div>
+            )}
           </div>
         )}
 
@@ -1880,7 +2140,7 @@ export default function WolfMoon({
 
         {/* ===== BIBFRAME EDITOR ===== */}
         {activeTab === "editor" && (
-          <div className="space-y-4">
+          <div className="moon-enter space-y-4">
 
             {/* Floating Marva Diacritics Bar */}
             {marvaPreferences.showDiacriticBar && (
@@ -1983,9 +2243,10 @@ export default function WolfMoon({
               /></React.Suspense>
             ) : (
             <>
-            {/* Field Display Mode Selector: Category Cards (Img 2) vs Standard MARC (Img 1) */}
-            <div 
-              className="flex items-center justify-between px-5 py-3 rounded-2xl mb-6 flex-wrap gap-3"
+            {/* How to catalogue: BIBFRAME forms, or MARC 21 converted to BIBFRAME as you type. The MARC 21
+                editor used to be a fourth layout chip here and was easy to miss; it is now the first choice. */}
+            <div
+              className="px-5 py-4 rounded-2xl mb-6 space-y-3"
               style={{
                 borderRadius: '20px',
                 background: 'rgba(255, 255, 255, 0.22)',
@@ -1995,76 +2256,93 @@ export default function WolfMoon({
                 boxShadow: 'inset 0 0 0 1px rgba(255, 255, 255, 0.2), inset 1.5px 1.5px 0 rgba(255, 255, 255, 0.5), inset 0 0 12px rgba(255, 255, 255, 0.25), 0 8px 32px rgba(0, 0, 0, 0.15)',
               }}
             >
-              <div className="flex items-center gap-2.5">
-                <Sliders className="h-4 w-4 text-sky-400" />
-                <span className="text-xs font-bold text-white tracking-wide">
-                  {language === "ar" ? "نوع ونمط عرض الحقول:" : "Field Layout Style:"}
+              <div className="flex items-center justify-between flex-wrap gap-3">
+                <span className="text-sm font-bold text-white tracking-wide">
+                  {language === "ar" ? "طريقة الفهرسة:" : "Catalogue in:"}
                 </span>
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-black/25 border border-white/10 w-full sm:w-auto" role="tablist" aria-label={language === "ar" ? "طريقة الفهرسة" : "How to catalogue"}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={true}
+                    onClick={() => setActiveTab("editor")}
+                    className={`px-5 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                      'bg-blue-600 text-white shadow-lg'
+                    }`}
+                  >
+                    <Layers className="h-4 w-4" />
+                    <span>{language === "ar" ? "حقول BIBFRAME" : "BIBFRAME fields"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={false}
+                    onClick={() => setActiveTab("marc-editor")}
+                    className={`px-5 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                      'text-white/75 hover:text-white hover:bg-white/10'
+                    }`}
+                    title={language === "ar" ? "فهرسة بمارك 21 مع تحويل فوري إلى BIBFRAME" : "Catalogue in MARC 21, converted to BIBFRAME as you type"}
+                  >
+                    <Code className="h-4 w-4" />
+                    <span>{language === "ar" ? "مارك 21 ← BIBFRAME فوراً" : "MARC 21 → BIBFRAME live"}</span>
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-1.5 p-1 rounded-xl bg-black/25 border border-white/10">
-                <button
-                  type="button"
-                  onClick={() => setFieldViewMode('categories')}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                    fieldViewMode === 'categories'
-                      ? 'bg-blue-600 text-white shadow-lg scale-105'
-                      : 'text-white/70 hover:text-white hover:bg-white/10'
-                  }`}
-                  title="عرض تسجيلات الحقول المصنفة"
-                >
-                  <LayoutGrid className="h-3.5 w-3.5" />
-                  <span>{language === "ar" ? "أقسام التسجيلات" : "Category Cards"}</span>
-                </button>
 
-                <button
-                  type="button"
-                  onClick={() => setFieldViewMode('standard')}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                    fieldViewMode === 'standard'
-                      ? 'bg-blue-600 text-white shadow-lg scale-105'
-                      : 'text-white/70 hover:text-white hover:bg-white/10'
-                  }`}
-                  title="عرض الحقول المعيارية مع رموز مارك"
-                >
-                  <List className="h-3.5 w-3.5" />
-                  <span>{language === "ar" ? "حقول مارك المعيارية" : "Standard MARC Fields"}</span>
-                </button>
+              {fieldViewMode !== 'marc' && (
+                <div className="flex items-center justify-between flex-wrap gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <Sliders className="h-4 w-4 text-sky-400" />
+                    <span className="text-xs font-bold text-white/80 tracking-wide">
+                      {language === "ar" ? "نمط عرض الحقول:" : "Field layout:"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 p-1 rounded-xl bg-black/25 border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setFieldViewMode('categories')}
+                      className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                        fieldViewMode === 'categories'
+                          ? 'bg-blue-600 text-white shadow-lg scale-105'
+                          : 'text-white/70 hover:text-white hover:bg-white/10'
+                      }`}
+                      title="عرض تسجيلات الحقول المصنفة"
+                    >
+                      <LayoutGrid className="h-3.5 w-3.5" />
+                      <span>{language === "ar" ? "أقسام التسجيلات" : "Category Cards"}</span>
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() => setFieldViewMode('both')}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                    fieldViewMode === 'both'
-                      ? 'bg-blue-600 text-white shadow-lg scale-105'
-                      : 'text-white/70 hover:text-white hover:bg-white/10'
-                  }`}
-                >
-                  <Eye className="h-3.5 w-3.5" />
-                  <span>{language === "ar" ? "عرض الكل" : "Show Both"}</span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => setFieldViewMode('standard')}
+                      className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                        fieldViewMode === 'standard'
+                          ? 'bg-blue-600 text-white shadow-lg scale-105'
+                          : 'text-white/70 hover:text-white hover:bg-white/10'
+                      }`}
+                      title="عرض الحقول المعيارية مع رموز مارك"
+                    >
+                      <List className="h-3.5 w-3.5" />
+                      <span>{language === "ar" ? "حقول مارك المعيارية" : "Standard MARC Fields"}</span>
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() => setFieldViewMode('marc')}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                    fieldViewMode === 'marc'
-                      ? 'bg-blue-600 text-white shadow-lg scale-105'
-                      : 'text-white/70 hover:text-white hover:bg-white/10'
-                  }`}
-                  title={language === "ar" ? "فهرسة بمارك 21 مع تحويل فوري إلى BIBFRAME" : "Catalogue in MARC 21, converted to BIBFRAME as you type"}
-                >
-                  <Code className="h-3.5 w-3.5" />
-                  <span>MARC 21</span>
-                </button>
-              </div>
+                    <button
+                      type="button"
+                      onClick={() => setFieldViewMode('both')}
+                      className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                        fieldViewMode === 'both'
+                          ? 'bg-blue-600 text-white shadow-lg scale-105'
+                          : 'text-white/70 hover:text-white hover:bg-white/10'
+                      }`}
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      <span>{language === "ar" ? "عرض الكل" : "Show Both"}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
-            {fieldViewMode === 'marc' && (
-              <React.Suspense fallback={null}>
-                <MarcEditor workData={workData} instanceData={instanceData} uriSet={uriSet} language={language}
-                  onApply={(work, instance) => { setWorkData(work); setInstanceData(instance); setSaveStatus("unsaved"); }} />
-              </React.Suspense>
-            )}
 
             {fieldViewMode !== 'marc' && <div className={
               loadType === "work-only" || loadType === "instance-only"
@@ -2085,7 +2363,7 @@ export default function WolfMoon({
                 
                 {(fieldViewMode === "both" || fieldViewMode === "categories") && (
                   <OntologyDrivenFormRenderer entityType="Work" nodeUri={uriSet.work} graphStore={graphStore} data={workData} onChange={handlePropertyChange}
-                    hiddenFields={hiddenFields} onHideField={hideField} isLight={isLight} />
+                    hiddenFields={hiddenFields} onHideField={hideField} isLight={isLight} onlyFields={simpleMode ? SIMPLE_FIELDS.Work : undefined} />
                 )}
                 {(fieldViewMode === "both" || fieldViewMode === "standard") && (
                   <div className={(fieldViewMode === "both" ? "mt-6 pt-4 " : "")} style={fieldViewMode === "both" ? { borderTop: `1px solid ${BM.cardBorder}` } : undefined}>
@@ -2139,7 +2417,7 @@ export default function WolfMoon({
                   <>
                     <IsbnAutofillBar language={language} isLight={isLight} onResult={handleCategoryIsbn} />
                     <OntologyDrivenFormRenderer entityType="Instance" nodeUri={uriSet.instance} graphStore={graphStore} data={instanceData} onChange={handlePropertyChange}
-                      hiddenFields={hiddenFields} onHideField={hideField} isLight={isLight} />
+                      hiddenFields={hiddenFields} onHideField={hideField} isLight={isLight} onlyFields={simpleMode ? SIMPLE_FIELDS.Instance : undefined} />
                   </>
                 )}
                 {(fieldViewMode === "both" || fieldViewMode === "standard") && (
@@ -2213,11 +2491,31 @@ export default function WolfMoon({
           recordId={recordId} copyToClipboard={copyToClipboard} downloadFile={downloadFile} />
 
         {/* ===== MARC ===== */}
+        {activeTab === "marc-editor" && (
+          <div className="moon-enter px-6 py-4 max-w-7xl mx-auto">
+            <React.Suspense fallback={<LazyPanelFallback />}>
+              <MarcEditor workData={workData} instanceData={instanceData} uriSet={uriSet} language={language}
+                onApply={(work, instance) => { setWorkData(work); setInstanceData(instance); setSaveStatus("unsaved"); }} />
+            </React.Suspense>
+          </div>
+        )}
         {activeTab === "marc" && <MarcView data={{ work: workData, instance: instanceData, admin: {} }} />}
 
         {/* ===== MARC 21 VIEWER ===== */}
         {activeTab === "marc21-viewer" && (
-          <React.Suspense fallback={<LazyPanelFallback />}><Marc21Viewer workData={workData} instanceData={instanceData} theme={BM} isLegacy={isLegacy} w3cJsonLd={w3cJsonLd} recordId={recordId} /></React.Suspense>
+          <>
+            {/* This tab shows the record as MARC; cataloguing in MARC happens in the editor's MARC 21 mode. */}
+            <div className="flex justify-end mb-3">
+              <button
+                type="button"
+                onClick={() => setActiveTab("marc-editor")}
+                className="flex items-center gap-2 px-4 py-2 rounded-full bg-blue-600 text-white text-sm font-bold hover:bg-blue-700"
+              >
+                <Code className="h-4 w-4" /> {language === "ar" ? "حرّر بمارك 21" : "Edit in MARC 21"}
+              </button>
+            </div>
+            <React.Suspense fallback={<LazyPanelFallback />}><Marc21Viewer workData={workData} instanceData={instanceData} theme={BM} isLegacy={isLegacy} w3cJsonLd={w3cJsonLd} recordId={recordId} /></React.Suspense>
+          </>
         )}
 
         {/* ===== TRIPLES ===== */}
@@ -2275,7 +2573,7 @@ export default function WolfMoon({
 
         {/* ===== OPAC ===== */}
         {activeTab === "opac" && (
-          <div className="space-y-4">
+          <div className="moon-enter space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-white/10 backdrop-blur-md border border-white/20">
               <div>
                 <h4 className="text-sm font-bold text-white">WOF MOON Public Discovery OPAC</h4>
@@ -2348,7 +2646,7 @@ export default function WolfMoon({
         )}
 
         {activeTab === "validation" && (
-          <div className="space-y-4">
+          <div className="moon-enter space-y-4">
             {graphValidation && (
               <ValidationPanel validation={graphValidation} theme={isLight ? "light" : "dark"} />
             )}
@@ -2500,7 +2798,7 @@ export default function WolfMoon({
 
         {/* ===== DISCOVERY LAYER ===== */}
         {activeTab === "discovery" && (
-          <div className="-mx-4" style={{ minHeight: "80vh" }}>
+          <div className="moon-enter -mx-4" style={{ minHeight: "80vh" }}>
             <React.Suspense fallback={<LazyPanelFallback />}><LinkedDataDiscovery
               glassTheme={glassTheme}
               onThemeToggle={() => setGlassTheme(glassTheme === "dark" ? "legacy" : "dark")}

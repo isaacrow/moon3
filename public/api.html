@@ -92,17 +92,17 @@ https://mooon.site/resource/?format=json</code></pre>
 
   <section class="card glass" id="search">
     <h2>البحث</h2>
-    <p>بحث في الفهرس المنشور يفهم العربية: يساوي بين أ وإ وآ وا، وبين ة وه، وبين ى وي، ويتجاهل التشكيل. يجب أن تظهر كل كلمات البحث في السجل، بأي ترتيب.</p>
+    <p>بحث في الفهرس المنشور بالقواعد نفسها التي يستخدمها الفهرس العام: يساوي بين أ وإ وآ وا، وبين ة وه، وبين ى وي، ويتجاهل التشكيل وعلامات الحرف اللاتيني؛ يجب أن تظهر كل كلمات البحث في السجل بأي ترتيب؛ ويجد الاسم أو العنوان المكتوب بالخط الآخر (Ibn Khaldun = ابن خلدون)، وإن لم يجد شيئاً قَبِل خطأً واحداً في الكتابة. النتائج مرتبة من الأفضل، ولكل نتيجة <code>score</code> وسبب المطابقة <code>reason</code>. يقيس <a href="/score.html">اختبار البحث</a> جودته كل يوم.</p>
 <pre><code>GET https://mooon.site/resource/search?q=بغداد&amp;limit=20&amp;offset=0</code></pre>
     <table>
       <tr><th>المعامل</th><th>المعنى</th></tr>
       <tr><td><code>q</code></td><td>كلمات البحث (حتى 200 حرف)</td></tr>
       <tr><td><code>language</code></td><td>رمز اللغة، مثل <code>ara</code></td></tr>
-      <tr><td><code>limit</code> · <code>offset</code></td><td>حجم الصفحة (حتى 200، والافتراضي 50) وموضع البدء</td></tr>
+      <tr><td><code>limit</code> · <code>offset</code></td><td>حجم الصفحة (حتى 200، والافتراضي 20) وموضع البدء</td></tr>
     </table>
 <pre><code>{ "total": 3,
   "facets": { "language": { "ara": 2, "eng": 1 }, … },
-  "records": [ { "id": "record-…", "title": "…", "saved": "…", "document": { "@graph": [ … ] } } ] }</code></pre>
+  "records": [ { "id": "record-…", "title": "…", "saved": "…", "score": 100, "reason": "تطابق تام في العنوان", "document": { "@graph": [ … ] } } ] }</code></pre>
     <p>يحمل كل سجل في <code>document</code> رسمه البياني BIBFRAME كاملاً بصيغة JSON-LD.</p>
   </section>
 
@@ -145,11 +145,55 @@ https://mooon.site/resource/dump.nt</code></pre>
     <p>ويمكن تنزيل كل سجل بصيغ MARC 21 (ISO 2709) وMARCXML و<code>.mrk</code> من صفحته في الفهرس.</p>
   </section>
 
+  <section class="card glass" id="changes">
+    <h2>سجل التغييرات (Change feed)</h2>
+    <p>ما نشره مون أو عدّله أو سحبه، الأحدث أولاً، بصيغة ActivityStreams 2.0 كما تنشر مكتبة الكونغرس وOCLC سجلَّيهما. كل نشاط <code>Create</code> أو <code>Update</code> أو <code>Delete</code> يسمّي الـ Instance والعمل وروابط تنزيله. تتبَّعه لتحديث نسختك دون تنزيل كل شيء من جديد؛ الصفحة 1 هي الأحدث، 50 نشاطاً في الصفحة.</p>
+<pre><code>https://mooon.site/resource/changes
+https://mooon.site/resource/changes?page=1</code></pre>
+  </section>
+
+  <section class="card glass" id="licence">
+    <h2>الترخيص: CC0</h2>
+    <p>بيانات فهرس مون مفتوحة بترخيص <a href="https://creativecommons.org/publicdomain/zero/1.0/deed.ar">CC0 1.0</a> (ملك عام): انسخها وعدّلها وانشرها لأي غرض دون إذن، كما تفعل مكتبة الكونغرس ومعظم المكتبات الوطنية. كل تسجيلة منشورة تذكر ترخيصها في بيانات الإدارة (<code>dcterms:license</code>) ومن أعدّ الوصف. التسجيلة التي جاء وصفها من مصدر لا يسمح بإعادة النشر تبقى خارج التنزيل الشامل وSPARQL وOAI-PMH وسجل التغييرات.</p>
+    <p>وصف مجموعة البيانات بصيغة VoID:</p>
+<pre><code>https://mooon.site/resource/void
+https://mooon.site/resource/void.ttl</code></pre>
+  </section>
+
+  <section class="card glass" id="mcp">
+    <h2>خادم MCP للوكلاء الذكيين</h2>
+    <p>يستطيع وكيل ذكي (Claude أو أي عميل يدعم Model Context Protocol) أن يبحث في مون ويقرأ التسجيلات ويشغّل SPARQL ويفحص وصفاً قبل نشره. القراءة مفتوحة كالفهرس. الأداة الوحيدة التي تكتب، <code>create_draft</code>، تحتاج جلسة مفهرس مسجّل (<code>X-Moon-Session</code>) ولا تصنع إلا مسودة تنتظر المراجعة، وتحمل اسم الوكيل ومن طلبها وما فعله؛ لا تنشر أي أداة ولا تحذف ولا تعدّل.</p>
+<pre><code>https://mooon.site/resource/mcp
+
+الأدوات: search_records · get_record · sparql · validate_record · create_draft</code></pre>
+    <p>النقل: Streamable HTTP، طلبات JSON-RPC بـ POST وردود JSON. مثال:</p>
+<pre><code>claude mcp add --transport http moon https://mooon.site/resource/mcp</code></pre>
+    <p>Skills for agents (SKILL.md), with the tools each uses: <a href="skills/moon-catalogue-from-isbn/SKILL.md">catalogue from an ISBN</a> (<code>lookup_isbn</code>), <a href="skills/moon-validate-record/SKILL.md">validate a record</a>, <a href="skills/moon-link-entities/SKILL.md">link entities</a> (<code>find_entities</code>); the list is <a href="skills/index.json">skills/index.json</a>. Agents only ever save drafts.</p>
+  </section>
+
+  <section class="card glass" id="marc-where">
+    <h2>أين حقل مارك؟</h2>
+    <p>لكل حقل وحقل فرعي في مارك 21، أين يضعه مون في BIBFRAME، مأخوذاً من محوّل مون نفسه: <a href="/marc.html">mooon.site/marc.html</a>. والجدول نفسه بصيغة JSON:</p>
+<pre><code>https://mooon.site/marc-where.json</code></pre>
+  </section>
+
   <section class="card glass" id="web">
     <h2>محركات البحث</h2>
     <p>صفحة كل كتاب في الفهرس تحمل وصفاً بصيغة <code>schema.org/Book</code> بلغة JSON-LD، ورابطاً قانونياً (canonical). وخريطة الموقع تسرد كل الكتب المنشورة:</p>
 <pre><code>https://mooon.site/sitemap.xml
 https://mooon.site/robots.txt</code></pre>
+  </section>
+
+  <section class="card glass" id="profiles">
+    <h2>قوالب الفهرسة (Profiles)</h2>
+    <p>قوالب مون (كتاب، مخطوط، دورية، موسيقى مدونة، خريطة) تحدد حقول كل تسجيلة وأيها إلزامي. تُنشر بثلاث صيغ: صيغة Marva من مكتبة الكونغرس (JSON)، وأشكال SHACL التي تطبقها بوابة النشر، وجدول DCTAP الذي يفتحه محرر القوالب <a href="https://bibframe.org/dancer/">Dancer</a> من مكتبة الكونغرس ويعدّله.</p>
+<pre><code>https://gfbagczwhvxxstbfrfhu.supabase.co/functions/v1/make-server-49c0e13c/profiles/monograph
+https://gfbagczwhvxxstbfrfhu.supabase.co/functions/v1/make-server-49c0e13c/profiles/monograph/shapes.ttl
+https://gfbagczwhvxxstbfrfhu.supabase.co/functions/v1/make-server-49c0e13c/profiles/monograph/dctap.csv</code></pre>
+    <p>ولتحويل جدول DCTAP معدَّل في Dancer (أو جدول قوالب Marva من مكتبة الكونغرس) إلى صيغة Marva، أرسله في جسم الطلب:</p>
+<pre><code>curl -X POST "…/make-server-49c0e13c/profiles/dctap/convert?id=moon:MyProfile&amp;title=My%20profile" \
+  -H "Content-Type: text/csv" --data-binary @my-profile.dctap.csv</code></pre>
+    <p>القوالب المتاحة: <code>monograph</code> · <code>manuscript</code> · <code>serial</code> · <code>music</code> · <code>map</code>.</p>
   </section>
 
   <section class="card glass" id="notes">

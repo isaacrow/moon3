@@ -14,6 +14,7 @@ import * as ontologyEngine from "./bibframeOntologyEngine.tsx";
 import * as graphBuilder from "./graphBuilder.tsx";
 import * as moonRecords from "./moonRecords.tsx";
 import * as authorities from "./authorities.tsx";
+import { ENTITY_KINDS, AGENT_TYPES, isEntityKind, entityPageParams } from "./entityDocument.tsx";
 import * as tripleStore from "./tripleStore.tsx";
 import * as versioning from "./versioning.tsx";
 import * as discovery from "./discovery.tsx";
@@ -27,21 +28,116 @@ import * as jwtAuth from "./jwtAuth.tsx";
 import * as observability from "./observability.tsx";
 import * as loadTesting from "./loadTesting.tsx";
 import recordRoutes from "./recordRoutes.tsx";
-import accountRoutes, { getSession, isAdminSession, canReview, isReviewer, SUPER_ADMIN_USERNAME } from "./accountRoutes.tsx";
+import circulationRoutes from "./circulationRoutes.tsx";
+import acquisitionsRoutes from "./acquisitionsRoutes.tsx";
+import listsRoutes from "./listsRoutes.tsx";
+import lcWorksRoutes from "./lcWorksRoutes.tsx";
+import * as bfArabic from "./bibframeArabic.tsx";
+import * as arabicGenres from "./arabicGenres.tsx";
+import * as quality from "./quality.tsx";
+import { toBlueCore } from "./blueCoreExport.tsx";
+import { folioInstanceLines, toJsonLines } from "./folioLd.tsx";
+import { freshCache } from "./freshCache.tsx";
+import { workFacts } from "./lcWorks.tsx";
+import * as libraryRules from "./libraryRules.tsx";
+import { readSequence, formatNumber, SEQUENCE_KINDS, callNumbersWanted, giveCallNumbers } from "./sequences.tsx";
+import { getClient, withActorStore } from "./db.tsx";
+import readerRoutes from "./readerRoutes.tsx";
+import oneAccountRoutes from "./oneAccountRoutes.tsx";
+import manuscriptsRoutes from "./manuscriptsRoutes.tsx";
+import accountRoutes, { getSession, isAdminSession, canReview, isReviewer, SUPER_ADMIN_USERNAME, libraryOf } from "./accountRoutes.tsx";
+import { applyOwnership, withOwners, withoutOwners, blockedMessage } from "./protectedValues.tsx";
 import * as recordStore from "./recordStore.tsx";
 import * as linkedData from "./linkedData.tsx";
+import { searchableOf, searchDocs, entityNameForms, type SearchDoc } from "./searchDocs.tsx";
+import { catalogueList } from "./catalogueRecord.tsx";
+import { catalogueWorks, foundWorks, partialMatches, resultsPage } from "./opacResults.tsx";
+import { readState } from "./opacFacets.tsx";
+import { checkBig, lcLinkCoverage } from "./bigShapes.tsx";
+import { matchWork, fuzzyMatchWork, setEntityNames } from "./searchCore.tsx";
 import * as sparqlStore from "./sparqlEndpoint.tsx";
 import { missingForPublish, shapesFromProfile } from "./publishGate.tsx";
 import { PROFILES } from "./profiles.tsx";
+import { profileToDctap, dctapToProfile } from "./dctap.tsx";
+import { findNewSampleBooks } from "./sampleBooks.tsx";
 import { oaiResponse } from "./oaiPmh.tsx";
+import { changeFeed } from "./changeFeed.tsx";
+import { handleMcp } from "./mcp.tsx";
+import { vocabDocument } from "./specialVocab.tsx";
+import { openRecords, cleanLicence, voidDocument, voidTurtle } from "./licence.tsx";
+import { askMoon, askRecordOf, dayKey, underCap, MAX_QUESTION } from "./askMoon.tsx";
+import { askEnabled, planWithClaude, answerWithClaude, draftSummaryWithClaude } from "./askClaude.tsx";
+import { DRAFT_PREFIX, draftInput, hasSummary, MAX_SUMMARY, parseApproval, withSummary } from "./summaryDrafts.tsx";
+import { buildIndex, suggestSubjects, finderRecordOf } from "./subjectFinder.tsx";
+import { checkLinks } from "./linkChecker.tsx";
+import * as labelCache from "./labelCache.tsx";
+
+/** One run of the label cache refresh (S19): LC's change feed and Wikidata's modified times since the last run. */
+async function refreshLabelCache() {
+  const [records, entities, cachedRows] = await Promise.all([recordStore.listPublishedRecords(), recordStore.listAllAuthorities(), recordStore.allCachedLabels()]);
+  const uris = labelCache.outsideUris([...records.map((r: any) => r.document), ...entities.map((e: any) => e.sameAs || [])]);
+  const cached = new Map(cachedRows.map((r) => [r.uri, r]));
+  const now = new Date();
+  const since = (await recordStore.labelState("lc-feed-read")) || new Date(now.getTime() - labelCache.STALE_DAYS * 86_400_000).toISOString();
+  // What went wrong, per site (the first few), so a run that could not reach LC or Wikidata says why.
+  const problems: Record<string, string[]> = {};
+  const fetchJson = async (url: string) => {
+    const host = new URL(url).hostname;
+    const note = (p: string) => { const l = (problems[host] ||= []); if (l.length < 3) l.push(p); };
+    try {
+      // id.loc.gov answers http with a redirect to https: ask https directly.
+      const r = await fetch(url.replace(/^http:\/\/id\.loc\.gov\//, "https://id.loc.gov/"), {
+        headers: { Accept: "application/json", "User-Agent": "Moon/1 (https://mooon.site; catalogue label cache)" }, signal: AbortSignal.timeout(15_000),
+      });
+      if (r.ok) return await r.json();
+      if (r.status === 404) return [];
+      note(`${r.status} ${url.slice(0, 120)}`);
+      return null;
+    } catch (e) { note(`${e instanceof Error ? e.message : String(e)} ${url.slice(0, 120)}`); return null; }
+  };
+  const result = await labelCache.refreshLabels(uris, cached, { fetchJson, now, since, sources: ["wikidata"] });
+  await recordStore.storeLabels(result.rows);
+  return { addresses: uris.length, cachedBefore: cachedRows.length, fetched: result.rows.length, wikidataChanged: result.wikidataChanged, at: now.toISOString(), ...(Object.keys(problems).length ? { problems } : {}) };
+}
+import * as webhooks from "./webhooks.tsx";
+
+/** Tells the webhooks (S19) about a record event, in the background; a failing hook never fails the save. */
+function fireHooks(event: webhooks.HookEvent, record: { id: string; title?: string; version?: number; status?: string }) {
+  const job = (async () => {
+    const hooks = webhooks.parseHooks(await kv.get(webhooks.HOOKS_KEY).catch(() => null));
+    if (!hooks.length) return;
+    const results = await webhooks.deliver(hooks, event, webhooks.hookPayload(event, record, linkedData.BASE_URI, new Date().toISOString()));
+    const failed = results.filter((r) => r.status === 0 || r.status >= 400);
+    if (failed.length) console.warn(`[webhooks] ${event} ${record.id}: ${failed.map((r) => `${r.id}=${r.status}`).join(', ')}`);
+  })().catch((e) => console.warn('[webhooks] failed:', e));
+  try { (globalThis as any).EdgeRuntime?.waitUntil?.(job); } catch { /* not on Supabase: the promise still runs */ }
+}
 import { isniSearchUrl, parseIsni } from "./isni.tsx";
 import { sruTargets, sruUrl, sruSummary } from "./sru.tsx";
 import { reconcile, manifest } from "./reconcile.tsx";
-import { linkAuthorities, headingsOf, moonAuthorityId, authorityReport } from "./authorityLinking.tsx";
+import { linkAuthorities, mirrorOutsideLinked, headingsOf, moonAuthorityId, authorityReport } from "./authorityLinking.tsx";
+import { relatedFrom, resolveRelated } from "./entityRelations.tsx";
+import { isBot, visitFrom, visitDay, parseVisitDay, visitorKey } from "./opacVisits.tsx";
+import { bookFactsOf, bookPageHtml, booksText, plainPageUrl } from "./seoPages.tsx";
+import { entityPageHtml, entityPlainUrl, moonEntitiesOf, namesEntity, parseEntityParam } from "./entityPages.tsx";
+import { scorecard } from "./scorecard.tsx";
+import { isRelationTerm, readWorkRelations, withoutRelation, withRelation, workNodeOf } from "./workRelations.tsx";
+import { byRecord, parseCopiesTable, planImport, withCopies } from "./copiesImport.tsx";
+import { applyNote, NOTE_PREFIX, parseNoteAction, queueOf } from "./reconcileQueue.tsx";
+import { baghdadHour, countryFrom, MAX_SEARCHES_PER_VISITOR_DAY, parseEvent } from "./opacInsights.tsx";
 import { buildFolioInstance, folioClient, loadReference, sendInstance, instanceHash, type FolioConfig, type FolioRef, type FolioLink } from "./folio.tsx";
+import { marcProblems, sendMarc } from "./folioMarc.tsx";
+import { applyTemplateSave, type Template } from "./templatePolicy.tsx";
+import { applyDecision, parseDecisions, DECISIONS_KEY } from "./workDecisions.tsx";
+import { withoutPrivateData, cleanPreferred } from "./nameForms.tsx";
+import { auditNTriples } from "./ldAudit.tsx";
+import { upgradeLegacyTerms } from "./publishedOutput.tsx";
+import * as BF_TERMS from "./bibframeTerms.generated.tsx";
+import { seal, unseal, settingsProblems, publicSettings, type FolioSettings } from "./folioSettings.tsx";
 import * as aiEngine from "./aiEngine.tsx";
 import * as aiRouter from "./aiRouter.tsx";
 import * as ld4 from "./ld4Integration.tsx";
+import { liveRoomUrl, liveTicketsEnabled, signLiveTicket } from "./liveTicket.tsx";
 
 const app = new Hono();
 
@@ -99,6 +195,8 @@ bootMoonEngine().catch(err => {
 });
 
 // Enable logger
+// Each request in its own store, so getSession can name who is asking for the history trigger (db.tsx, H5).
+app.use('*', (_c, next) => withActorStore(() => next()));
 app.use('*', logger(console.log));
 
 // Enable CORS for all routes and methods
@@ -106,7 +204,7 @@ app.use(
   "/*",
   cors({
     origin: "*",
-    allowHeaders: ["Content-Type", "Authorization", "X-Moon-Session"],
+    allowHeaders: ["Content-Type", "Authorization", "X-Moon-Session", "X-Moon-Reader"],
     allowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     exposeHeaders: ["Content-Length"],
     maxAge: 600,
@@ -146,6 +244,57 @@ app.get("/make-server-49c0e13c/health", (c) => {
   return c.json({ status: "ok" });
 });
 
+// 📚 New sample books for the Super Admin's "Add sample books": real books from Open Library that Moon does
+// not have yet (no record, deleted or not, has their ISBN). ?count= how many (1–25, default 10).
+app.get("/make-server-49c0e13c/samples/books", async (c) => {
+  if (!(await isAdminSession(c))) return c.json({ error: "Super Admin session required" }, 403);
+  try {
+    const count = Math.min(Math.max(Number(c.req.query("count")) || 10, 1), 25);
+    const { data, error } = await (supabase as any).from("records").select("identifier_keys");
+    if (error) throw new Error(error.message);
+    const known = new Set<string>((data || []).flatMap((r: any) => (r.identifier_keys || []) as string[])
+      .filter((k: string) => k.startsWith("isbn:")).map((k: string) => k.slice(5)));
+    return c.json({ books: await findNewSampleBooks(count, known) });
+  } catch (e) {
+    console.error("Sample books error:", e);
+    return c.json({ error: "Could not find new books" }, 500);
+  }
+});
+
+// 💾 How much of the backend's space Moon uses (database and file storage), for the Super Admin. The limits
+// are the Supabase plan's: 500 MB database and 1 GB files on the free plan; set MOON_DB_LIMIT_MB and
+// MOON_STORAGE_LIMIT_MB when the plan changes.
+app.get("/make-server-49c0e13c/admin/storage", async (c) => {
+  if (!(await isAdminSession(c))) return c.json({ error: "Super Admin session required" }, 403);
+  try {
+    const { data, error } = await (supabase as any).rpc("moon_storage_usage");
+    if (error) throw new Error(error.message);
+    const mb = (name: string, fallback: number) => Math.max(Number(Deno.env.get(name)) || fallback, 1) * 1024 * 1024;
+    return c.json({ ...data, databaseLimitBytes: mb("MOON_DB_LIMIT_MB", 500), storageLimitBytes: mb("MOON_STORAGE_LIMIT_MB", 1024) });
+  } catch (e) {
+    console.error("Storage usage error:", e);
+    return c.json({ error: "Could not read storage use" }, 500);
+  }
+});
+
+// 🩺 Linked-data audit (Phase 12): the published catalogue measured against BIBFRAME 3.0.1 and linked-data rules,
+// for the Super Admin's scorecard. Same code as CI and the nightly job (ldAudit.tsx).
+app.get("/make-server-49c0e13c/admin/ld-audit", async (c) => {
+  if (!(await isAdminSession(c))) return c.json({ error: "Super Admin session required" }, 403);
+  try {
+    const nt = await loadPublishedNTriples();
+    const entities = await recordStore.authorityStats();
+    return c.json(auditNTriples(nt, {
+      bfClasses: BF_TERMS.BF_CLASSES, bfObject: BF_TERMS.BF_OBJECT_PROPERTIES, bfData: BF_TERMS.BF_DATATYPE_PROPERTIES,
+      bflcClasses: BF_TERMS.BFLC_CLASSES, bflcObject: BF_TERMS.BFLC_OBJECT_PROPERTIES, bflcData: BF_TERMS.BFLC_DATATYPE_PROPERTIES,
+    }, entities));
+  } catch (e) {
+    console.error("Linked-data audit error:", e);
+    return c.json({ error: "Could not run the audit" }, 500);
+  }
+});
+
+
 // Cataloguing profiles (LC Marva JSON) and the SHACL shapes the publish gate enforces, both public.
 app.get("/make-server-49c0e13c/profiles/:id", (c) => {
   const profile = PROFILES[c.req.param("id")];
@@ -155,6 +304,30 @@ app.get("/make-server-49c0e13c/profiles/:id/shapes.ttl", (c) => {
   const profile = PROFILES[c.req.param("id")];
   if (!profile) return c.json({ error: "No such profile" }, 404);
   return c.body(shapesFromProfile(profile), 200, { "Content-Type": "text/turtle; charset=utf-8" });
+});
+// The same profile as a DCTAP table (CSV), the form LC's profile editor Dancer (bibframe.org/dancer) uses.
+// Registered before /profiles/:id so "dctap" is not read as a profile id.
+app.post("/make-server-49c0e13c/profiles/dctap/convert", async (c) => {
+  // A DCTAP table (edited in Dancer, or LC's own Marva table) → a profile in Marva's JSON form. Nothing is stored.
+  const text = await c.req.text();
+  if (!text.trim()) return c.json({ error: "Send the DCTAP table (CSV) as the request body" }, 400);
+  if (text.length > 5_000_000) return c.json({ error: "The table is larger than 5 MB" }, 413);
+  try {
+    const id = (c.req.query("id") || "moon:Imported").slice(0, 80);
+    const profile = dctapToProfile(text, { id, title: (c.req.query("title") || id).slice(0, 200) });
+    return c.json(profile, 200, { "Access-Control-Allow-Origin": "*" });
+  } catch (e) {
+    return c.json({ error: e instanceof Error ? e.message : String(e) }, 400);
+  }
+});
+app.get("/make-server-49c0e13c/profiles/:id/dctap.csv", (c) => {
+  const profile = PROFILES[c.req.param("id")];
+  if (!profile) return c.json({ error: "No such profile" }, 404);
+  return c.body(profileToDctap(profile), 200, {
+    "Content-Type": "text/csv; charset=utf-8",
+    "Content-Disposition": `attachment; filename="moon-${c.req.param("id")}.dctap.csv"`,
+    "Access-Control-Allow-Origin": "*",
+  });
 });
 
 // 🌙 Moon Engine Status Endpoint
@@ -659,8 +832,12 @@ app.post("/make-server-49c0e13c/records/save", async (c) => {
     // authority file and linked. Never blocks the save.
     let authoritiesLinked = 0;
     try {
-      authoritiesLinked = await linkAuthorities(document,
-        (input) => recordStore.addAuthority(input, session.username), (a) => withUri(a).uri);
+      // Older records' bf:creator / bf:topical / bf:classificationLcc become BIBFRAME 3.0.1 first, so they link too.
+      upgradeLegacyTerms(document);
+      authoritiesLinked = await linkAuthorities(document, (input) => addLinkedEntity(input, session.username), (a) => withUri(a).uri);
+      // Names and subjects picked from LC, VIAF or Wikidata keep that address; Moon's entity store gets their
+      // entity too (one per link), so every person, place and subject a record uses exists in Moon.
+      await mirrorOutsideLinked(document, (input) => addLinkedEntity(input, session.username));
     } catch (error) {
       console.error('Authority linking failed (record saved without new links):', error);
     }
@@ -669,7 +846,10 @@ app.post("/make-server-49c0e13c/records/save", async (c) => {
     // Everyone else's saves (new records and edits) wait for approval.
     const isAdmin = session.role === 'admin';
     // A record missing a required field is still saved, but not published: it waits until it is complete.
-    const missing = missingForPublish(document);
+    // The library's own rules (H10) add their required fields and blocking checks; their warnings go back too.
+    const rules = await libraryRuleResult(await libraryOf(session.username), id, document).catch((e) => { console.error('Library rules:', e); return null; });
+    const missing = [...missingForPublish(document), ...(rules ? libraryRules.blockers(rules) : [])];
+    const ruleWarnings = rules ? rules.problems.filter((p) => p.severity === 'warn').map(({ en, ar }) => ({ en, ar })) : [];
     const status = isAdmin && requestedStatus !== 'pending-review' && missing.length === 0
       ? 'complete'
       : 'pending-review';
@@ -690,7 +870,14 @@ app.post("/make-server-49c0e13c/records/save", async (c) => {
         id,
         title: title || existing?.title || 'Untitled',
         document,
-        metadata: { ...(existing?.metadata || {}), ...(metadata || {}), status },
+        metadata: (() => {
+          const m: Record<string, unknown> = { ...(existing?.metadata || {}), ...(metadata || {}), status };
+          // The description's licence (S23): one of Moon's, else the record keeps CC0.
+          const lic = cleanLicence((metadata || {}).license);
+          if (lic) m.license = lic; else delete m.license;
+          if (lic === undefined && existing?.metadata?.license && cleanLicence(existing.metadata.license) && (metadata || {}).license === undefined) m.license = existing.metadata.license;
+          return m;
+        })(),
         status,
         cataloger,
         createdAt: existing?.createdAt || existing?.saved || now,
@@ -713,6 +900,7 @@ app.post("/make-server-49c0e13c/records/save", async (c) => {
     }
 
     console.log(`[RECORDS] Saved record ${id} v${version} "${title || 'Untitled'}" (${status}) by ${cataloger} with ${document['@graph'].length} nodes`);
+    fireHooks(status === 'complete' ? 'record.published' : 'record.saved', { id, title: title || existing?.title || 'Untitled', version, status });
     // The Super Admin hears about every save that now waits for their review.
     if (status === 'pending-review' && !isAdmin) {
       const waiting = { id, title: title || existing?.title || 'Untitled' };
@@ -734,6 +922,8 @@ app.post("/make-server-49c0e13c/records/save", async (c) => {
       publishedVersion: status === 'complete' ? version : existing?.publishedVersion,
       // The Super Admin's save that could not be published, and why.
       ...(publishBlocked ? { publishBlocked } : {}),
+      // The library's rules that only warn (libraryRules.tsx): saved and publishable, but worth a look.
+      ...(ruleWarnings.length ? { ruleWarnings } : {}),
       // How many names and subjects were linked to the authority file in this save.
       authoritiesLinked,
       nodeCount: document['@graph'].length,
@@ -751,7 +941,47 @@ app.post("/make-server-49c0e13c/records/save", async (c) => {
 // (303 See Other) to the record's page in the OPAC. Only published versions are ever served.
 // 📚 https://mooon.site/resource/ itself: a page listing every published record with its Work and Instance
 // addresses and data formats (JSON with ?format=json or Accept: application/json).
+// One published book as a plain page, for crawlers and AI assistants that do not run JavaScript:
+// https://mooon.site/resource/?book=<id>. Made from the record every time, so it follows every change.
+async function bookPage(c: any, id: string) {
+  try {
+    const record = /^[A-Za-z0-9._:-]{1,120}$/.test(id) ? await recordStore.getPublishedRecord(id).catch(() => null) : null;
+    if (!record) return c.html('<!doctype html><meta charset="utf-8"><title>Not found</title><p>No published book has this address. <a href="/resource/">All published records</a></p>', 404);
+    const facts = { ...bookFactsOf({ id: record.id, title: record.title, document: record.document }), entities: moonEntitiesOf(record.document) };
+    return c.html(bookPageHtml(facts), 200, { 'Cache-Control': 'public, max-age=300', 'Access-Control-Allow-Origin': '*' });
+  } catch (error) {
+    console.error('Book page error:', error);
+    return c.json({ error: 'Failed to build the book page' }, 500);
+  }
+}
+
+// One person, organisation, place or subject as a plain page, like the book pages (entityPages.tsx):
+// https://mooon.site/resource/?entity=agent/<id>. A merged entry leads to the one it was merged into.
+async function entityPage(c: any, param: string) {
+  try {
+    const ref = parseEntityParam(param);
+    const entity: any = ref ? await recordStore.getAuthority(ref.id).catch(() => null) : null;
+    if (!ref || !entity || entity.kind !== ref.kind) {
+      return c.html('<!doctype html><meta charset="utf-8"><title>Not found</title><p>No entity has this address. <a href="/resource/">All published records</a></p>', 404);
+    }
+    if (entity.mergedInto) return c.body(null, 301, { Location: entityPlainUrl(entity.kind, entity.mergedInto) });
+    const books = (await recordStore.listPublishedRecords())
+      .filter((r: any) => namesEntity(r.document, entity.kind, entity.id))
+      .map((r: any) => { const f = bookFactsOf({ id: r.id, title: r.title, document: r.document }); return { id: r.id, title: f.title, creator: f.creator, year: f.year }; })
+      .sort((a: any, b: any) => String(a.title).localeCompare(String(b.title)));
+    return c.html(entityPageHtml({ ...entity, data: withoutOwners(entity.data) }, books, (id) => plainPageUrl(id)), 200,
+      { 'Cache-Control': 'public, max-age=300', 'Access-Control-Allow-Origin': '*' });
+  } catch (error) {
+    console.error('Entity page error:', error);
+    return c.json({ error: 'Failed to build the entity page' }, 500);
+  }
+}
+
 async function resourceIndex(c: any) {
+  const bookId = c.req.query('book');
+  if (bookId) return await bookPage(c, bookId);
+  const entityParam = c.req.query('entity');
+  if (entityParam) return await entityPage(c, entityParam);
   try {
     const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
     const nodeId = (doc: any, cls: string) => (Array.isArray(doc?.['@graph']) ? doc['@graph'] : [])
@@ -785,9 +1015,21 @@ li{padding:14px 0;border-top:1px solid #1f2937}a{color:#93c5fd;text-decoration:n
 // GET ?query=… (and optional &format=json|xml|csv|tsv|ttl|nt|rdfxml), or POST with an
 // application/sparql-query body or a form field "query". Without a query, browsers get a query page.
 const loadPublishedNTriples = async () => {
-  const records = (await recordStore.listPublishedRecords()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
-  return await linkedData.dumpNTriples(records.map((r) => r.document));
+  // Only records whose licence allows redistribution go in the bulk exports (S23).
+  const records = openRecords(await recordStore.listPublishedRecords()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const documents = records.map((r) => linkedData.publishedDocument(r));
+  return await linkedData.dumpNTriples(documents, await publishedEntityDocs(documents));
 };
+
+/** The entities, as linked data, that go with the published records in the dump and SPARQL (never fails them). */
+async function publishedEntityDocs(documents: any[]): Promise<any[]> {
+  try {
+    return linkedData.entityDocuments(await recordStore.listAllAuthorities(), documents);
+  } catch (error) {
+    console.error('Entities for the dump failed (records only):', error);
+    return [];
+  }
+}
 
 const SPARQL_EXAMPLE = `PREFIX bf: <http://id.loc.gov/ontologies/bibframe/>
 
@@ -855,37 +1097,237 @@ async function sparqlEndpoint(c: any) {
   }
 }
 app.get("/make-server-49c0e13c/resource/sparql", sparqlEndpoint);
+
+// Ask Moon (Phase 13 S15): readers ask; Claude answers only from Moon's published records, with links.
+// Off until the ANTHROPIC_API_KEY secret is set; at most MOON_ASK_DAILY_LIMIT questions a day (default 200).
+const ASK_CORS = { "Access-Control-Allow-Origin": "*" };
+// Subject finder (S16): subjects from the 10 nearest published records, for the cataloguer to pick.
+let finderIndex: { at: number; index: ReturnType<typeof buildIndex> } | null = null;
+app.post("/make-server-49c0e13c/subjects/suggest", async (c) => {
+  if (!(await getSession(c))) return c.json({ error: "Sign in to get subject suggestions" }, 401);
+  const body = await c.req.json().catch(() => ({}));
+  const text = typeof body.text === "string" ? body.text.slice(0, 5000) : "";
+  if (text.trim().length < 3) return c.json({ suggestions: [] });
+  try {
+    if (!finderIndex || Date.now() - finderIndex.at > 10 * 60_000) {
+      finderIndex = { at: Date.now(), index: buildIndex((await recordStore.listPublishedRecords()).map((r: any) => finderRecordOf(r))) };
+    }
+    const have = (Array.isArray(body.have) ? body.have : []).slice(0, 100).filter((h: any) => h && typeof h.label === "string").map((h: any) => ({ label: String(h.label), ...(typeof h.uri === "string" ? { uri: h.uri } : {}) }));
+    return c.json({ suggestions: suggestSubjects(finderIndex.index, text, have, typeof body.excludeId === "string" ? body.excludeId : undefined) });
+  } catch (error) {
+    console.error("Subject finder error:", error);
+    return c.json({ error: "Subject suggestions failed" }, 500);
+  }
+});
+
+// Link checker (S16): suspect links from entities to LC / VIAF / Wikidata, for a person to look at. Never blocks.
+app.get("/make-server-49c0e13c/entities/link-report", async (c) => {
+  if (!(await getSession(c))) return c.json({ error: "Sign in to see the link report" }, 401);
+  try {
+    const [entities, cached] = await Promise.all([recordStore.listAllAuthorities(), recordStore.allCachedLabels()]);
+    const agents = entities.filter((e: any) => !e.mergedInto && (e.sameAs || []).length && ["agent", "place", "topic"].includes(e.kind))
+      .map((e: any) => ({ id: e.id, kind: e.kind, label: e.label, variants: e.variants || [], sameAs: e.sameAs || [] }));
+    const issues = checkLinks(agents, new Map(cached.map((r) => [r.uri, r])), labelCache.canonical);
+    return c.json({ checked: agents.length, cachedNames: cached.length, issues });
+  } catch (error) {
+    console.error("Link report error:", error);
+    return c.json({ error: "The link report could not be made" }, 500);
+  }
+});
+
+app.get("/make-server-49c0e13c/ask", (c) => c.json({ enabled: askEnabled() }, 200, ASK_CORS));
+app.post("/make-server-49c0e13c/ask", async (c) => {
+  if (!askEnabled()) return c.json({ error: "Ask Moon is not switched on" }, 503, ASK_CORS);
+  const body = await c.req.json().catch(() => ({}));
+  const question = typeof body.question === "string" ? body.question.trim() : "";
+  if (question.length < 3 || question.length > MAX_QUESTION) return c.json({ error: `A question of 3 to ${MAX_QUESTION} characters` }, 400, ASK_CORS);
+  const key = dayKey(new Date());
+  const count = Number(await kv.get(key).catch(() => 0)) || 0;
+  const limit = Number(Deno.env.get("MOON_ASK_DAILY_LIMIT")) || 200;
+  if (!underCap(count, limit)) return c.json({ error: "Ask Moon has answered all the questions it can today; please try tomorrow or ask a librarian." }, 429, ASK_CORS);
+  await kv.set(key, String(count + 1)).catch(() => {});
+  try {
+    const reply = await askMoon(question, {
+      plan: planWithClaude,
+      answer: answerWithClaude,
+      search: async (query) => {
+        const found = await recordStore.searchRecords({ query, published: true, limit: 6 });
+        return openRecords(found.records as any[]).map((r: any) => askRecordOf(r));
+      },
+    });
+    console.log(`[ask] ${reply.noSource ? "no source" : `${reply.sources.length} sources`} (${count + 1}/${limit} today)`);
+    return c.json(reply, 200, ASK_CORS);
+  } catch (error) {
+    console.error("Ask Moon error:", error);
+    return c.json({ error: "Ask Moon could not answer just now" }, 500, ASK_CORS);
+  }
+});
+
+// The dataset described in VoID (S23): https://mooon.site/resource/void (JSON-LD), void.ttl (Turtle).
+async function voidStats() {
+  const all = await recordStore.listPublishedRecords();
+  const open = openRecords(all);
+  const nt = await loadPublishedNTriples();
+  const triples = nt.split("\n").filter((l) => l.trim() && !l.startsWith("#")).length;
+  const subjects = new Set(nt.split("\n").map((l) => l.split(" ")[0]).filter((s) => s.startsWith("<") && s.includes("/resource/")));
+  const modified = open.map((r: any) => String(r.saved || "")).sort().pop();
+  return { records: open.length, triples, entities: Math.max(0, subjects.size - open.length), modified, left: all.length - open.length };
+}
+app.get("/make-server-49c0e13c/resource/void", async (c) => {
+  try {
+    const stats = await voidStats();
+    if (/text\/turtle/.test(c.req.header('Accept') || '')) return c.body(voidTurtle(linkedData.BASE_URI, stats), 200, { 'Content-Type': 'text/turtle; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=3600' });
+    return c.json(voidDocument(linkedData.BASE_URI, stats), 200, { 'Content-Type': 'application/ld+json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=3600' });
+  } catch (error) {
+    console.error('VoID error:', error);
+    return c.json({ error: 'The dataset description could not be built' }, 500);
+  }
+});
+app.get("/make-server-49c0e13c/resource/void.ttl", async (c) => {
+  try {
+    return c.body(voidTurtle(linkedData.BASE_URI, await voidStats()), 200, { 'Content-Type': 'text/turtle; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=3600' });
+  } catch (error) {
+    console.error('VoID error:', error);
+    return c.text('The dataset description could not be built', 500);
+  }
+});
+
+// Moon's own SKOS vocabularies (Phase 13 S24): https://mooon.site/resource/vocab/maqam and …/item-action,
+// and each concept at …/vocab/<scheme>/<id>, as JSON-LD.
+const vocabRoute = (c: any) => {
+  const scheme = c.req.param("scheme");
+  if (scheme !== "maqam" && scheme !== "item-action") return c.json({ error: "Schemes: maqam, item-action" }, 404);
+  const id = (c.req.param("id") || "").replace(/\.jsonld$/, "");
+  const doc = vocabDocument(linkedData.BASE_URI, scheme, id || undefined);
+  if (!doc) return c.json({ error: "No such concept" }, 404);
+  return c.json(doc, 200, { "Content-Type": "application/ld+json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=3600" });
+};
+app.get("/make-server-49c0e13c/resource/vocab/:scheme", vocabRoute);
+app.get("/make-server-49c0e13c/resource/vocab/:scheme/:id", vocabRoute);
+
+// Webhooks (Phase 13 S19): the Super Admin lists, adds and removes them; the secret is shown once, on adding.
+app.get("/make-server-49c0e13c/webhooks", async (c) => {
+  const session = await getSession(c);
+  if (session?.role !== 'admin') return c.json({ error: 'Only the Super Admin manages webhooks' }, 403);
+  return c.json({ webhooks: webhooks.parseHooks(await kv.get(webhooks.HOOKS_KEY).catch(() => null)).map(webhooks.publicHook), events: webhooks.EVENTS });
+});
+app.post("/make-server-49c0e13c/webhooks", async (c) => {
+  const session = await getSession(c);
+  if (session?.role !== 'admin') return c.json({ error: 'Only the Super Admin manages webhooks' }, 403);
+  const body = await c.req.json().catch(() => ({}));
+  const url = String(body.url || '').trim();
+  const problem = webhooks.hookUrlProblem(url);
+  if (problem) return c.json({ error: problem }, 400);
+  const events = (Array.isArray(body.events) ? body.events : webhooks.EVENTS).filter((e: any) => webhooks.EVENTS.includes(e));
+  if (!events.length) return c.json({ error: `events: some of ${webhooks.EVENTS.join(', ')}` }, 400);
+  const hooks = webhooks.parseHooks(await kv.get(webhooks.HOOKS_KEY).catch(() => null));
+  if (hooks.length >= webhooks.MAX_HOOKS) return c.json({ error: `Up to ${webhooks.MAX_HOOKS} webhooks` }, 400);
+  const hook = { id: crypto.randomUUID().slice(0, 8), url, secret: webhooks.newSecret(), events, by: session.username, at: new Date().toISOString() };
+  await kv.set(webhooks.HOOKS_KEY, JSON.stringify([...hooks, hook]));
+  // A test message, so the Super Admin sees at once whether the address answers.
+  const [tried] = await webhooks.deliver([{ ...hook, events: ['record.saved'] }], 'record.saved', { event: 'test', at: hook.at, note: 'Moon webhook added' });
+  return c.json({ webhook: webhooks.publicHook(hook), secret: hook.secret, test: tried?.status ?? 0 }, 201);
+});
+app.delete("/make-server-49c0e13c/webhooks/:id", async (c) => {
+  const session = await getSession(c);
+  if (session?.role !== 'admin') return c.json({ error: 'Only the Super Admin manages webhooks' }, 403);
+  const hooks = webhooks.parseHooks(await kv.get(webhooks.HOOKS_KEY).catch(() => null));
+  const rest = hooks.filter((h) => h.id !== c.req.param('id'));
+  if (rest.length === hooks.length) return c.json({ error: 'No such webhook' }, 404);
+  await kv.set(webhooks.HOOKS_KEY, JSON.stringify(rest));
+  return c.json({ success: true });
+});
+
+// Moon's MCP server (Phase 13 S20): https://mooon.site/resource/mcp, MCP Streamable HTTP with plain JSON
+// replies. Read tools are open; create_draft needs a cataloguer's X-Moon-Session and only ever saves a draft.
+const instanceUriOf = (r: { id: string; document?: any }) =>
+  (Array.isArray(r.document?.["@graph"]) ? r.document["@graph"] : []).find((n: any) => ([] as any[]).concat(n?.["@type"] || []).some((t: any) => String(t).endsWith("Instance")))?.["@id"]
+  || `${linkedData.BASE_URI}/instance/${r.id}`;
+app.post("/make-server-49c0e13c/resource/mcp", async (c) => {
+  const cors = { "Access-Control-Allow-Origin": "*", "Access-Control-Expose-Headers": "Mcp-Session-Id" };
+  const msg = await c.req.json().catch(() => undefined);
+  if (msg === undefined) return c.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400, cors);
+  if (Array.isArray(msg)) return c.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Send one message per request" } }, 400, cors);
+  const session = await getSession(c).catch(() => null);
+  const reply = await handleMcp(msg, {
+    user: session?.username || null,
+    search: async (query, limit) => {
+      const found = await recordStore.searchRecords({ query, published: true, limit });
+      return found.records.map((r: any) => ({ id: r.id, title: r.title, uri: instanceUriOf(r) }));
+    },
+    record: async (id) => {
+      const r = await recordStore.getPublishedRecord(id);
+      return r ? { id: r.id, title: r.title, document: linkedData.publishedDocument(r as any) } : null;
+    },
+    sparql: async (query) => (await sparqlStore.runQuery(query, { format: "json", accept: "application/sparql-results+json", loadNTriples: loadPublishedNTriples })).body,
+    validate: (document) => ({ missing: missingForPublish(document) }),
+    // D4: an ISBN to a draft (Open Library), and entities to link (Moon's own, then LC's).
+    lookupIsbn: async (isbn) => {
+      const r = await fetch(`https://openlibrary.org/api/books?bibkeys=ISBN:${isbn}&format=json&jscmd=data`, { signal: AbortSignal.timeout(10000) }).catch(() => null);
+      if (!r?.ok) return null;
+      const j = await r.json().catch(() => ({}));
+      return j?.[`ISBN:${isbn}`] || null;
+    },
+    findEntities: async (name, kind) => {
+      const ours = ((await recordStore.searchAuthorities(name, kind, 5).catch(() => [])) as any[])
+        .map((e) => ({ label: e.label, uri: `${linkedData.BASE_URI}/${e.kind}/${e.id}`, source: "moon" as const, kind: e.kind }));
+      const scheme = kind === "agent" ? "names" : "subjects";
+      const lc = await fetch(`https://id.loc.gov/authorities/${scheme}/suggest2?q=${encodeURIComponent(name)}&searchtype=keyword&count=5`, { signal: AbortSignal.timeout(10000) })
+        .then((r) => (r.ok ? r.json() : { hits: [] })).catch(() => ({ hits: [] }));
+      const theirs = ((lc as any).hits || []).filter((h: any) => typeof h?.uri === "string")
+        .map((h: any) => ({ label: String(h.aLabel || h.suggestLabel), uri: h.uri, source: "lc" as const, kind }));
+      return [...ours, ...theirs];
+    },
+    createDraft: async ({ title, document, agent, note }) => {
+      const id = `mcp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const now = new Date().toISOString();
+      const version = await recordStore.saveRecord({
+        id, title, document, status: "pending-review", cataloger: session!.username, createdAt: now, saved: now,
+        metadata: { status: "pending-review", provenance: { via: "mcp", agent, by: session!.username, at: now, note } },
+      }, session!.username, `Draft from ${agent} (MCP): ${note}`.slice(0, 500));
+      return { id, version };
+    },
+  }, String(msg?.params?.clientInfo?.name || c.req.header("User-Agent") || "an MCP client").slice(0, 80));
+  if (reply === null) return c.body(null, 202, cors);
+  return c.json(reply, 200, cors);
+});
+app.get("/make-server-49c0e13c/resource/mcp", (c) => c.json({ error: "Moon's MCP server takes JSON-RPC as POST (Streamable HTTP, no SSE stream). See https://mooon.site/api.html#mcp" }, 405, { Allow: "POST", "Access-Control-Allow-Origin": "*" }));
 app.post("/make-server-49c0e13c/resource/sparql", sparqlEndpoint);
 
 // 📦 Data dump: every published record in one file, https://mooon.site/resource/dump.jsonld or dump.nt
 // (always current; a dated copy is also saved nightly by .github/workflows/data-dump.yml).
 async function resourceDump(c: any, format: 'jsonld' | 'nt') {
   try {
-    const records = (await recordStore.listPublishedRecords()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
-    const documents = records.map((r) => r.document);
+    const records = openRecords(await recordStore.listPublishedRecords()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    const documents = records.map((r) => linkedData.publishedDocument(r));
+    const entities = await publishedEntityDocs(documents);
     const headers = {
       'Access-Control-Allow-Origin': '*',
+      'X-Entity-Count': String(entities.length),
       'Cache-Control': 'public, max-age=3600',
       'Content-Disposition': `inline; filename="moon-published-records.${format}"`,
       'X-Record-Count': String(records.length),
     };
     if (format === 'jsonld') {
-      return c.body(JSON.stringify(linkedData.dumpJsonLd(documents)), 200, { ...headers, 'Content-Type': `${linkedData.MEDIA_TYPES.jsonld}; charset=utf-8` });
+      return c.body(JSON.stringify(linkedData.dumpJsonLd(documents, entities)), 200, { ...headers, 'Content-Type': `${linkedData.MEDIA_TYPES.jsonld}; charset=utf-8` });
     }
-    return c.body(await linkedData.dumpNTriples(documents), 200, { ...headers, 'Content-Type': `${linkedData.MEDIA_TYPES.nt}; charset=utf-8` });
+    return c.body(await linkedData.dumpNTriples(documents, entities), 200, { ...headers, 'Content-Type': `${linkedData.MEDIA_TYPES.nt}; charset=utf-8` });
   } catch (error) {
     console.error('Data dump error:', error);
     return c.json({ error: 'Failed to build the data dump' }, 500);
   }
 }
 // 🗺️ Sitemap for search engines (served at https://mooon.site/sitemap.xml by the Worker): the catalogue's
-// home and every published record's page, with the date it last changed.
+// home, the site's public pages (the editor's own page, lessons, API, MARC guides) and every published record's
+// page, with the date it last changed.
+const PUBLIC_PAGES = ['editor.html', 'learn.html', 'api.html', 'marc.html', 'round-trip.html', 'bibframe-ar.html', 'score.html', 'open-data.html'];
 app.get("/make-server-49c0e13c/resource/sitemap.xml", async (c) => {
   try {
     const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
     const records = (await recordStore.listPublishedRecords()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
     const urls = [
       `<url><loc>https://mooon.site/opac.html</loc><changefreq>daily</changefreq></url>`,
+      ...PUBLIC_PAGES.map((p) => `<url><loc>https://mooon.site/${p}</loc></url>`),
       ...records.map((r) => {
         const lastmod = r.saved ? new Date(r.saved) : null;
         const when = lastmod && !isNaN(lastmod.getTime()) ? `<lastmod>${lastmod.toISOString().slice(0, 10)}</lastmod>` : '';
@@ -910,7 +1352,7 @@ async function oaiEndpoint(c: any) {
       const form = new URLSearchParams(await c.req.text());
       form.forEach((v, k) => { params[k] = v; });
     }
-    const records = (await recordStore.listPublishedRecords()).map((r: any) => ({ id: r.id, title: r.title, document: r.document, saved: r.saved }));
+    const records = openRecords(await recordStore.listPublishedRecords()).map((r: any) => ({ id: r.id, title: r.title, document: r.document, saved: r.saved }));
     const xml = oaiResponse(params, records, {
       baseUrl: linkedData.BASE_URI,
       repositoryName: 'Moon BIBFRAME catalogue',
@@ -993,43 +1435,103 @@ app.get("/make-server-49c0e13c/isni/search", async (c) => {
   }
 });
 
-// 📚 Send to FOLIO (Phase 5, route 1: Inventory API). The library's FOLIO is set by secrets, never in the
-// browser: MOON_FOLIO_URL (Okapi or Kong gateway), MOON_FOLIO_TENANT, MOON_FOLIO_USERNAME, MOON_FOLIO_PASSWORD.
+// 📚 Send to FOLIO (Phase 5). The library's FOLIO is entered by the Super Admin in Moon (Settings → FOLIO:
+// gateway address, tenant, account, password; the password sealed, never sent back) or set as server secrets
+// MOON_FOLIO_URL, MOON_FOLIO_TENANT, MOON_FOLIO_USERNAME, MOON_FOLIO_PASSWORD (these win).
+// Three routes: MARC + Instance (quickMARC; FOLIO keeps the MARC in SRS and maps the Instance from it),
+// Instance only (Inventory API), and a MARC file for FOLIO's Data Import.
 // Moon keeps the FOLIO Instance id per record (KV moon:folio:link:<id>), so a second send updates it.
-function folioConfig(): FolioConfig | null {
+const FOLIO_SETTINGS_KEY = 'moon:folio:settings';
+const folioSecret = () => Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || 'moon';
+async function readFolioSettings(): Promise<FolioSettings | null> {
+  const raw = await kv.get(FOLIO_SETTINGS_KEY).catch(() => null);
+  if (!raw) return null;
+  try { return typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return null; }
+}
+async function folioConfig(): Promise<FolioConfig | null> {
   const url = (Deno.env.get('MOON_FOLIO_URL') || '').trim();
   const tenant = (Deno.env.get('MOON_FOLIO_TENANT') || '').trim();
   const username = (Deno.env.get('MOON_FOLIO_USERNAME') || '').trim();
   const password = Deno.env.get('MOON_FOLIO_PASSWORD') || '';
-  return url && tenant && username && password ? { url, tenant, username, password } : null;
+  if (url && tenant && username && password) return { url, tenant, username, password };
+  const s = await readFolioSettings();
+  if (!s?.url || !s.tenant || !s.username || !s.sealedPassword) return null;
+  try {
+    return { url: s.url, tenant: s.tenant, username: s.username, password: await unseal(s.sealedPassword, folioSecret()) };
+  } catch {
+    return null;
+  }
 }
 let folioRefCache: { at: number; key: string; ref: FolioRef } | null = null;
-async function folioConnect() {
-  const cfg = folioConfig();
-  if (!cfg) throw new Error('FOLIO is not set up on this Moon (MOON_FOLIO_URL, MOON_FOLIO_TENANT, MOON_FOLIO_USERNAME, MOON_FOLIO_PASSWORD).');
+async function folioConnect(cfgIn?: FolioConfig) {
+  const cfg = cfgIn || await folioConfig();
+  if (!cfg) throw new Error('FOLIO is not connected yet. The Super Admin enters the FOLIO address, tenant, username and password in Send to FOLIO → Connection.');
   const timed = ((input: any, init?: any) => fetch(input, { ...init, signal: AbortSignal.timeout(20_000) })) as typeof fetch;
   const api = await folioClient(cfg, timed);
-  const key = `${cfg.url}|${cfg.tenant}`;
+  const key = `${cfg.url}|${cfg.tenant}|${cfg.username}`;
   if (!folioRefCache || folioRefCache.key !== key || Date.now() - folioRefCache.at > 3_600_000) {
     folioRefCache = { at: Date.now(), key, ref: await loadReference(api) };
   }
   return { cfg, api, ref: folioRefCache.ref };
 }
 const folioLinkKey = (id: string) => `moon:folio:link:${id}`;
-async function readFolioLink(id: string): Promise<FolioLink | null> {
+async function readFolioLink(id: string): Promise<(FolioLink & { mode?: string }) | null> {
   const raw = await kv.get(folioLinkKey(id));
   if (!raw) return null;
   try { return typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return null; }
 }
-const folioRecordUrl = (cfg: FolioConfig | null, instanceId: string) =>
-  (Deno.env.get('MOON_FOLIO_UI_URL') || '').trim() ? `${Deno.env.get('MOON_FOLIO_UI_URL')!.replace(/\/+$/, '')}/inventory/view/${instanceId}` : undefined;
+async function folioRecordUrl(instanceId: string) {
+  const ui = (Deno.env.get('MOON_FOLIO_UI_URL') || '').trim() || (await readFolioSettings())?.uiUrl || '';
+  return ui ? `${ui.replace(/\/+$/, '')}/inventory/view/${instanceId}` : undefined;
+}
+
+// The connection details (Super Admin): everything but the password, which is never sent back.
+app.get("/make-server-49c0e13c/folio/settings", async (c) => {
+  if (!(await isAdminSession(c))) return c.json({ error: 'Super Admin session required' }, 403);
+  const fromSecrets = !!(Deno.env.get('MOON_FOLIO_URL') && Deno.env.get('MOON_FOLIO_PASSWORD'));
+  return c.json({ settings: publicSettings(await readFolioSettings()), fromSecrets });
+});
+
+// Saves the connection after signing in to FOLIO with it (a wrong address or password is not saved).
+// Body: { url, tenant, username, password?, uiUrl? }; no password keeps the stored one.
+app.put("/make-server-49c0e13c/folio/settings", async (c) => {
+  const admin = await isAdminSession(c);
+  if (!admin) return c.json({ error: 'Super Admin session required' }, 403);
+  const body = await c.req.json().catch(() => ({}));
+  const input = {
+    url: String(body?.url || '').trim().replace(/\/+$/, ''), tenant: String(body?.tenant || '').trim(),
+    username: String(body?.username || '').trim(), uiUrl: String(body?.uiUrl || '').trim().replace(/\/+$/, ''),
+  };
+  const problems = settingsProblems(input);
+  if (problems.length) return c.json({ error: problems.join(' ') }, 400);
+  const old = await readFolioSettings();
+  const password = typeof body?.password === 'string' && body.password ? body.password.slice(0, 500)
+    : old?.sealedPassword ? await unseal(old.sealedPassword, folioSecret()).catch(() => '') : '';
+  if (!password) return c.json({ error: 'The FOLIO password is required.' }, 400);
+  try {
+    folioRefCache = null;
+    const { ref } = await folioConnect({ url: input.url, tenant: input.tenant, username: input.username, password });
+    const settings: FolioSettings = { ...input, sealedPassword: await seal(password, folioSecret()), updatedBy: admin.username, updatedAt: new Date().toISOString() };
+    await kv.set(FOLIO_SETTINGS_KEY, JSON.stringify(settings));
+    return c.json({ ok: true, settings: publicSettings(settings), instanceTypes: Object.keys(ref.instanceTypes).length });
+  } catch (error) {
+    return c.json({ error: `Could not sign in to FOLIO with these details: ${String((error as Error).message || error)}` }, 400);
+  }
+});
+
+app.delete("/make-server-49c0e13c/folio/settings", async (c) => {
+  if (!(await isAdminSession(c))) return c.json({ error: 'Super Admin session required' }, 403);
+  await kv.del(FOLIO_SETTINGS_KEY);
+  folioRefCache = null;
+  return c.json({ ok: true });
+});
 
 app.get("/make-server-49c0e13c/folio/status", async (c) => {
   if (!(await getSession(c))) return c.json({ error: 'Sign in to use FOLIO' }, 401);
-  const cfg = folioConfig();
+  const cfg = await folioConfig();
   if (!cfg) return c.json({ configured: false });
   try {
-    const { ref } = await folioConnect();
+    const { ref } = await folioConnect(cfg);
     const missing = [
       !ref.instanceTypes.txt && 'instance type "txt" (text)',
       !ref.identifierTypes.ISBN && 'identifier type ISBN',
@@ -1042,7 +1544,44 @@ app.get("/make-server-49c0e13c/folio/status", async (c) => {
   }
 });
 
-// What the record becomes in FOLIO (nothing is sent), and whether it changed since it was last sent.
+// What the record becomes in FOLIO (nothing is sent), and whether it changed since it was last sent. The
+// published document comes with it, so the browser can show and send the same record as MARC.
+// Published records as the file FOLIO's linked-data import reads (folioLd.tsx, plan step H11): JSON Lines, one
+// Instance subgraph a line, flattened and expanded JSON-LD. All open records, or one.
+async function folioLines(records: any[]): Promise<string> {
+  const lines: any[][] = [];
+  for (const r of records) lines.push(...folioInstanceLines(await linkedData.flattened(linkedData.publishedDocument(r))));
+  return toJsonLines(lines);
+}
+app.get("/make-server-49c0e13c/resource/folio-ld.jsonl", async (c) => {
+  try {
+    const records = openRecords(await recordStore.listPublishedRecords()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    return c.body(await folioLines(records), 200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Content-Disposition': 'inline; filename="moon-for-folio.jsonl"', 'Cache-Control': 'public, max-age=3600', 'Access-Control-Allow-Origin': '*' });
+  } catch (e) {
+    console.error('FOLIO linked data:', e);
+    return c.json({ error: 'The file could not be made' }, 500);
+  }
+});
+app.get("/make-server-49c0e13c/resource/folio-ld/:id", async (c) => {
+  const id = c.req.param('id').replace(/\.jsonl$/, '');
+  if (!/^[A-Za-z0-9._:-]{1,120}$/.test(id)) return c.json({ error: 'Not a record number' }, 400);
+  const record = await recordStore.getPublishedRecord(id).catch(() => null);
+  if (!record) return c.json({ error: 'No published record has this number' }, 404);
+  return c.body(await folioLines([record]), 200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
+});
+
+// A published record in Blue Core's shape (blueCoreExport.tsx, plan step A4): its Work and Instance as Blue Core's
+// API serves and takes them. Public, like the record itself.
+app.get("/make-server-49c0e13c/resource/bluecore/:id", async (c) => {
+  const id = c.req.param('id');
+  if (!/^[A-Za-z0-9._:-]{1,120}$/.test(id)) return c.json({ error: 'Not a record number' }, 400);
+  const record = await recordStore.getPublishedRecord(id).catch(() => null);
+  if (!record) return c.json({ error: 'No published record has this number' }, 404);
+  const resources = toBlueCore(linkedData.publishedDocument(record as any));
+  return c.json({ works: resources.filter((r) => r.type === 'works'), instances: resources.filter((r) => r.type === 'instances') },
+    200, { 'Cache-Control': 'public, max-age=600', 'Access-Control-Allow-Origin': '*' });
+});
+
 app.get("/make-server-49c0e13c/folio/record/:id", async (c) => {
   if (!(await getSession(c))) return c.json({ error: 'Sign in to use FOLIO' }, 401);
   const id = c.req.param('id');
@@ -1050,21 +1589,23 @@ app.get("/make-server-49c0e13c/folio/record/:id", async (c) => {
   const record = await recordStore.getPublishedRecord(id);
   const link = await readFolioLink(id);
   if (!record) return c.json({ published: false, link });
-  if (!folioConfig()) return c.json({ configured: false, link });
+  const cfg = await folioConfig();
+  if (!cfg) return c.json({ configured: false, published: true, link, document: record.document });
   try {
-    const { cfg, ref } = await folioConnect();
+    const { ref } = await folioConnect(cfg);
     const { instance, warnings } = buildFolioInstance(record.document, ref);
     return c.json({
-      configured: true, published: true, link, instance, warnings,
-      changed: !!(link && instance && instanceHash(instance) !== link.hash),
-      ...(link ? { folioUrl: folioRecordUrl(cfg, link.instanceId) } : {}),
+      configured: true, published: true, link, instance, warnings, document: record.document,
+      changed: !!(link && instance && link.mode !== 'marc' && instanceHash(instance) !== link.hash),
+      ...(link ? { folioUrl: await folioRecordUrl(link.instanceId) } : {}),
     });
   } catch (error) {
-    return c.json({ configured: true, link, error: String((error as Error).message || error) }, 502);
+    return c.json({ configured: true, published: true, link, document: record.document, error: String((error as Error).message || error) }, 502);
   }
 });
 
-// Send: create the FOLIO Instance, or update the one already linked. Body: { linkTo?, createAnyway? }.
+// Send: create or update. Body: { mode: 'marc' | 'instance', marc? (the record's MARC, for mode marc),
+// linkTo?, createAnyway? }. Mode marc sends MARC through quickMARC (MARC in SRS + the Instance FOLIO maps).
 app.post("/make-server-49c0e13c/folio/send/:id", async (c) => {
   const session = await getSession(c);
   if (!session) return c.json({ error: 'Sign in to send records to FOLIO' }, 401);
@@ -1072,17 +1613,32 @@ app.post("/make-server-49c0e13c/folio/send/:id", async (c) => {
   const record = await recordStore.getPublishedRecord(id);
   if (!record) return c.json({ status: 'error', message: 'Publish the record first; only published records go to FOLIO.', warnings: [] }, 409);
   const body = await c.req.json().catch(() => ({}));
+  const mode = body?.mode === 'instance' ? 'instance' : 'marc';
   const linkTo = typeof body?.linkTo === 'string' && /^[0-9a-f-]{36}$/i.test(body.linkTo) ? body.linkTo : undefined;
   try {
-    const { cfg, api, ref } = await folioConnect();
-    const { instance, warnings } = buildFolioInstance(record.document, ref);
-    if (!instance) return c.json({ status: 'error', message: warnings.join(' '), warnings }, 422);
+    const { api, ref } = await folioConnect();
     const link = await readFolioLink(id);
-    const result = await sendInstance(api, instance, link, { linkTo, createAnyway: body?.createAnyway === true, warnings });
+    let result: any;
+    let hash = '';
+    if (mode === 'marc') {
+      const marc = body?.marc;
+      const problems = marcProblems(marc);
+      if (problems.length) return c.json({ status: 'error', message: problems.join(' '), warnings: [] }, 422);
+      if (linkTo) {
+        return c.json({ status: 'error', message: 'Linking to an existing Instance works with "Instance only". As MARC, a new record is made, or the one sent before is updated.', warnings: [] }, 400);
+      }
+      result = await sendMarc(api, marc, link, { createAnyway: body?.createAnyway === true });
+      hash = instanceHash(marc);
+    } else {
+      const { instance, warnings } = buildFolioInstance(record.document, ref);
+      if (!instance) return c.json({ status: 'error', message: warnings.join(' '), warnings }, 422);
+      result = await sendInstance(api, instance, link, { linkTo, createAnyway: body?.createAnyway === true, warnings });
+      hash = instanceHash(instance);
+    }
     if (result.status === 'created' || result.status === 'updated') {
-      const saved: FolioLink = { instanceId: result.instanceId, hrid: result.hrid ?? link?.hrid, sentAt: new Date().toISOString(), hash: instanceHash(instance) };
+      const saved = { instanceId: result.instanceId, hrid: result.hrid ?? link?.hrid, sentAt: new Date().toISOString(), hash, mode };
       await kv.set(folioLinkKey(id), JSON.stringify({ ...saved, sentBy: session.username }));
-      return c.json({ ...result, link: saved, folioUrl: folioRecordUrl(cfg, result.instanceId) });
+      return c.json({ ...result, link: saved, folioUrl: await folioRecordUrl(result.instanceId) });
     }
     return c.json(result, result.status === 'error' ? 502 : 200);
   } catch (error) {
@@ -1092,12 +1648,240 @@ app.post("/make-server-49c0e13c/folio/send/:id", async (c) => {
 });
 
 app.get("/make-server-49c0e13c/resource/oai", oaiEndpoint);
+
+// The change feed (Phase 13 S19): https://mooon.site/resource/changes (ActivityStreams 2.0, as LC and OCLC
+// publish theirs): what Moon published, changed or withdrawn, newest first; ?page=1 is the newest page.
+app.get("/make-server-49c0e13c/resource/changes", async (c) => {
+  try {
+    const [publishedAll, withdrawn] = await Promise.all([recordStore.listPublishedRecords(), recordStore.listWithdrawnRecords().catch(() => [])]);
+    const published = openRecords(publishedAll);
+    const records = [
+      ...published.map((r: any) => ({ id: r.id, title: r.title, document: r.document, createdAt: r.createdAt, saved: r.saved })),
+      ...withdrawn.filter((w) => !published.some((p: any) => p.id === w.id)),
+    ];
+    const page = Number(c.req.query('page')) || undefined;
+    return c.json(changeFeed(records, linkedData.BASE_URI, page), 200, {
+      'Content-Type': 'application/activity+json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=300',
+    });
+  } catch (error) {
+    console.error('Change feed error:', error);
+    return c.json({ error: 'Failed to build the change feed' }, 500);
+  }
+});
 app.post("/make-server-49c0e13c/resource/oai", oaiEndpoint);
 
 app.get("/make-server-49c0e13c/resource/dump.jsonld", (c) => resourceDump(c, 'jsonld'));
 app.get("/make-server-49c0e13c/resource/dump.nt", (c) => resourceDump(c, 'nt'));
 
 app.get("/make-server-49c0e13c/resource", resourceIndex);
+// Every entity's names, for the catalogue's search (https://mooon.site/resource/names.json): a book is found by any
+// name of its people, subjects and places, in either script ("Ibn Khaldun" finds the book whose author's entity
+// also has "ابن خلدون"). Public, like the entities themselves; only labels and variants, nothing about who added them.
+app.get("/make-server-49c0e13c/resource/names.json", async (c) => {
+  try {
+    const entities = await recordStore.listAllAuthorities();
+    const forms: Record<string, string[]> = {};
+    for (const e of entities as any[]) {
+      if (e.mergedInto || !e.label) continue;
+      const names = [...new Set([e.label, ...(Array.isArray(e.variants) ? e.variants : [])].filter((n: unknown) => typeof n === 'string' && n.trim()))].slice(0, 30);
+      if (names.length > 1) forms[`${linkedData.BASE_URI}/${e.kind}/${e.id}`] = names;
+    }
+    return c.json({ count: Object.keys(forms).length, forms }, 200, { 'Cache-Control': 'public, max-age=1800', 'Access-Control-Allow-Origin': '*' });
+  } catch (error) {
+    console.error('Name forms error:', error);
+    return c.json({ error: 'Could not list the name forms' }, 500);
+  }
+});
+// Each library's own rules at save (libraryRules.tsx, plan step H10), on top of the publish gate.
+const RULES_KEY = (library: string) => `moon:library-rules:${library}`;
+const libraryRulesOf = async (library: string) => libraryRules.parseRules(await kv.get(RULES_KEY(library)).catch(() => null));
+/** The library's rules on a record: fields it lacks and checks that failed (duplicates looked up when a check needs them). */
+async function libraryRuleResult(library: string, id: string | null, document: any) {
+  const rules = await libraryRulesOf(library);
+  const wantDup = rules.checks.duplicateIsbn !== "off" || rules.checks.duplicateLccn !== "off";
+  const dups = wantDup ? await recordStore.findDuplicates(id, document).catch(() => []) : [];
+  return libraryRules.checkRules(document, rules, dups as any);
+}
+app.get("/make-server-49c0e13c/library-rules", async (c) => {
+  const s = await getSession(c);
+  if (!s) return c.json({ error: "Sign in" }, 401);
+  const library = await libraryOf(s.username);
+  return c.json({ library, rules: await libraryRulesOf(library), fields: libraryRules.RULE_FIELDS, checks: libraryRules.CHECK_NAMES, canEdit: canReview(s) });
+});
+app.put("/make-server-49c0e13c/library-rules", async (c) => {
+  const s = await getSession(c);
+  if (!s || !canReview(s)) return c.json({ error: "A reviewer or the Super Admin sets the library's rules" }, 403);
+  const library = await libraryOf(s.username);
+  const rules = libraryRules.parseRules(await c.req.json().catch(() => ({})));
+  await kv.set(RULES_KEY(library), rules);
+  return c.json({ library, rules });
+});
+
+// Version history (plan step H5): who changed what and when, written by the database's trigger (change_history).
+// Library staff read their own library's entries.
+const HISTORY_TABLES: Record<string, string> = {
+  vendors: "acq_vendors", funds: "acq_funds", orders: "acq_orders", invoices: "acq_invoices", subscriptions: "acq_subscriptions", borrowers: "patrons",
+};
+app.get("/make-server-49c0e13c/history/:entity/:id", async (c) => {
+  const s = await getSession(c);
+  if (!s || !["admin", "reviewer", "cataloger"].includes(s.role)) return c.json({ error: "Library staff only" }, 403);
+  const table = HISTORY_TABLES[c.req.param("entity")];
+  const id = c.req.param("id");
+  if (!table || !/^[\w-]{1,64}$/.test(id)) return c.json({ error: "Not an entry" }, 400);
+  const library = await libraryOf(s.username);
+  const { data, error } = await (getClient() as any).from("change_history").select("id, action, at, actor, changed, before, after")
+    .eq("entity", table).eq("row_id", id).eq("library", library).order("at", { ascending: false }).limit(200);
+  if (error) return c.json({ error: "The history could not be read" }, 500);
+  return c.json({ history: data || [] });
+});
+
+// Number sequences (sequences.tsx, plan step H6): the library's barcode, card, accession and call-number
+// sequences; taking numbers is in the database (moon_take_numbers), used by the loan desk and Acquisitions too.
+app.get("/make-server-49c0e13c/sequences", async (c) => {
+  const s = await getSession(c);
+  if (!s) return c.json({ error: "Sign in" }, 401);
+  const library = await libraryOf(s.username);
+  const { data, error } = await (getClient() as any).from("number_sequences").select("kind, prefix, next, width, for_new_copies").eq("library", library);
+  if (error) return c.json({ error: "The sequences could not be read" }, 500);
+  const sequences = Object.fromEntries((data || []).map(({ for_new_copies, ...r }: any) =>
+    [r.kind, { ...r, forNewCopies: for_new_copies === true, nextValue: formatNumber(r.prefix, Number(r.next), r.width) }]));
+  return c.json({ library, kinds: SEQUENCE_KINDS, sequences, canEdit: canReview(s) });
+});
+app.put("/make-server-49c0e13c/sequences/:kind", async (c) => {
+  const s = await getSession(c);
+  if (!s || !canReview(s)) return c.json({ error: "A reviewer or the Super Admin sets the sequences" }, 403);
+  const library = await libraryOf(s.username);
+  const body = await c.req.json().catch(() => ({}));
+  if (body?.off === true) {
+    await (getClient() as any).from("number_sequences").delete().eq("library", library).eq("kind", c.req.param("kind"));
+    return c.json({ off: true });
+  }
+  const read = readSequence(c.req.param("kind"), body);
+  if ("error" in read) return c.json({ error: read.error }, 400);
+  const { kind, prefix, next, width, forNewCopies } = read.sequence;
+  const { error } = await (getClient() as any).from("number_sequences").upsert({ library, kind, prefix, next, width, for_new_copies: forNewCopies === true, updated_by: s.username, updated_at: new Date().toISOString() });
+  if (error) return c.json({ error: "The sequence could not be saved" }, 500);
+  return c.json({ sequence: { kind, prefix, next, width, forNewCopies: forNewCopies === true, nextValue: formatNumber(prefix, next, width) } });
+});
+// The editor's copies panel takes the next local call number for a copy that has none (the cataloguer asks; the
+// panel never replaces a typed one). A number taken and not saved is simply skipped, as at a desk.
+app.post("/make-server-49c0e13c/sequences/callno/take", async (c) => {
+  const s = await getSession(c);
+  if (!s) return c.json({ error: "Sign in" }, 401);
+  const library = await libraryOf(s.username);
+  const { data, error } = await (getClient() as any).rpc("moon_take_numbers", { p_library: library, p_kind: "callno", p_count: 1 });
+  if (error) return c.json({ error: "No call number could be taken" }, 500);
+  if (!data?.length) return c.json({ error: "This library has no call-number sequence" }, 404);
+  return c.json({ number: String(data[0]) });
+});
+
+// Arabic genre and form terms (arabicGenres.tsx, plan step B2): the scheme as SKOS and as JSON, CC0.
+app.get("/make-server-49c0e13c/resource/genres-ar.ttl", (c) =>
+  c.body(arabicGenres.toTurtle(), 200, { 'Content-Type': 'text/turtle; charset=utf-8', 'Cache-Control': 'public, max-age=3600', 'Access-Control-Allow-Origin': '*' }));
+app.get("/make-server-49c0e13c/resource/genres-ar.json", (c) =>
+  c.json({ terms: arabicGenres.ARABIC_GENRES.map((t) => ({ ...t, uri: arabicGenres.termUri(t.id), lcgft: arabicGenres.lcgftOf(t.id) || null })) },
+    200, { 'Cache-Control': 'public, max-age=3600', 'Access-Control-Allow-Origin': '*' }));
+
+// BIBFRAME in Arabic (bibframeArabic.tsx, plan step E1): the Arabic labels for the terms Moon uses, reviewed by the
+// Super Admin. Public as Turtle (open RDF, CC0) and as JSON for the page bibframe-ar.html.
+const BF_AR_REVIEWS = "moon:bibframe-ar:reviews";
+const bfArabicReviews = async (): Promise<Record<string, bfArabic.Review>> => {
+  const v = await kv.get(BF_AR_REVIEWS).catch(() => null);
+  return v && typeof v === "object" ? v : {};
+};
+/** How often each bf:/bflc: term is used in the published data. */
+function termUses(nt: string): Record<string, number> {
+  const uses: Record<string, number> = {};
+  for (const line of nt.split("\n")) {
+    const m = line.match(/^\S+\s+<([^>]+)>\s+(.+?)\s*\.\s*$/);
+    if (!m) continue;
+    const add = (iri: string) => {
+      const t = iri.startsWith(bfArabic.BF) ? `bf:${iri.slice(bfArabic.BF.length)}` : iri.startsWith(bfArabic.BFLC) ? `bflc:${iri.slice(bfArabic.BFLC.length)}` : "";
+      if (t) uses[t] = (uses[t] || 0) + 1;
+    };
+    add(m[1]);
+    if (m[1].endsWith("#type") && m[2].startsWith("<")) add(m[2].slice(1, -1));
+  }
+  return uses;
+}
+app.get("/make-server-49c0e13c/resource/bibframe-ar.json", async (c) => {
+  try {
+    const [reviews, nt] = await Promise.all([bfArabicReviews(), loadPublishedNTriples().catch(() => "")]);
+    const rows = bfArabic.vocabulary(reviews, termUses(nt));
+    return c.json({ terms: rows, reviewed: rows.filter((r) => r.status === "reviewed").length, total: rows.length },
+      200, { 'Cache-Control': 'public, max-age=600', 'Access-Control-Allow-Origin': '*' });
+  } catch (e) {
+    console.error('BIBFRAME Arabic:', e);
+    return c.json({ error: 'Could not read the vocabulary' }, 500);
+  }
+});
+app.get("/make-server-49c0e13c/resource/bibframe-ar.ttl", async (c) => {
+  try {
+    const rows = bfArabic.vocabulary(await bfArabicReviews());
+    return c.body(bfArabic.toTurtle(rows, linkedData.BASE_URI.replace(/\/resource$/, "")), 200,
+      { 'Content-Type': 'text/turtle; charset=utf-8', 'Cache-Control': 'public, max-age=600', 'Access-Control-Allow-Origin': '*' });
+  } catch (e) {
+    console.error('BIBFRAME Arabic:', e);
+    return c.text('Could not read the vocabulary', 500);
+  }
+});
+/** The Super Admin accepts a label ({term, ar}) or puts a term back to its draft ({term, reset: true}). */
+app.post("/make-server-49c0e13c/bibframe-ar/review", async (c) => {
+  const s = await isAdminSession(c);
+  if (!s) return c.json({ error: "Only the Super Admin reviews the Arabic labels" }, 403);
+  const body = await c.req.json().catch(() => ({}));
+  const reviews = await bfArabicReviews();
+  if (body?.reset === true && typeof body.term === "string") {
+    delete reviews[body.term];
+  } else {
+    const read = bfArabic.readReview(body);
+    if ("error" in read) return c.json({ error: read.error }, 400);
+    reviews[read.term] = { ar: read.ar, by: s.username, at: new Date().toISOString() };
+  }
+  await kv.set(BF_AR_REVIEWS, reviews);
+  const rows = bfArabic.vocabulary(reviews);
+  return c.json({ reviewed: rows.filter((r) => r.status === "reviewed").length, term: rows.find((r) => r.term === body.term) });
+});
+
+// The public scorecard's numbers (https://mooon.site/score.html): how complete the published data is against the
+// plan's targets (scorecard.tsx), and the BIBFRAME 3.0.1 audit (ldAudit.tsx) the Super Admin's page also shows.
+// Everything counted is already public; the lists of unlinked names stay with the Super Admin.
+app.get("/make-server-49c0e13c/resource/score.json", async (c) => {
+  try {
+    const [records, entities, nt, stats] = await Promise.all([
+      recordStore.listPublishedRecords(), recordStore.listAllAuthorities(), loadPublishedNTriples(), recordStore.authorityStats(),
+    ]);
+    const audit = auditNTriples(nt, {
+      bfClasses: BF_TERMS.BF_CLASSES, bfObject: BF_TERMS.BF_OBJECT_PROPERTIES, bfData: BF_TERMS.BF_DATATYPE_PROPERTIES,
+      bflcClasses: BF_TERMS.BFLC_CLASSES, bflcObject: BF_TERMS.BFLC_OBJECT_PROPERTIES, bflcData: BF_TERMS.BFLC_DATATYPE_PROPERTIES,
+    }, stats);
+    return c.json({
+      at: new Date().toISOString(),
+      counts: audit.counts,
+      plan: scorecard(records as any[], entities as any[]),
+      audit: { measures: audit.measures, unknownTerms: audit.unknownTerms, rangeErrors: audit.rangeErrors },
+      // The BIBFRAME Interoperability Group's monograph shapes (bigShapes.tsx): can other systems take Moon's data?
+      big: checkBig(nt),
+      // Works linked to LC Works or Hubs (lcWorks.tsx): part of the exchange score.
+      lcLinks: lcLinkCoverage(nt),
+    }, 200, { 'Cache-Control': 'public, max-age=3600', 'Access-Control-Allow-Origin': '*' });
+  } catch (error) {
+    console.error('Scorecard error:', error);
+    return c.json({ error: 'Could not build the scorecard' }, 500);
+  }
+});
+
+// Every published book, one line each, for AI assistants and tools: https://mooon.site/resource/books.txt
+app.get("/make-server-49c0e13c/resource/books.txt", async (c) => {
+  try {
+    const records = await recordStore.listPublishedRecords();
+    const facts = records.map((r) => bookFactsOf({ id: r.id, title: r.title, document: r.document }));
+    return c.body(booksText(facts), 200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600', 'Access-Control-Allow-Origin': '*' });
+  } catch (error) {
+    console.error('Books list error:', error);
+    return c.json({ error: 'Failed to list the books' }, 500);
+  }
+});
 app.get("/make-server-49c0e13c/resource/", resourceIndex);
 
 app.get("/make-server-49c0e13c/resource/:kind/:id", async (c) => {
@@ -1109,8 +1893,8 @@ app.get("/make-server-49c0e13c/resource/:kind/:id", async (c) => {
   const uri = `${linkedData.BASE_URI}/${kind}/${id}`;
   const format = fromExtension ?? linkedData.negotiate(c.req.header('Accept'));
   try {
-    // Moon's own authority entries: /resource/agent|place|topic|hub/<id>. A merged entry forwards (301).
-    if (kind === 'agent' || kind === 'place' || kind === 'topic' || kind === 'hub') {
+    // Moon's own entities: /resource/agent|place|topic|hub|genre|period/<id>. A merged entry forwards (301).
+    if (isEntityKind(kind)) {
       const entry = await recordStore.getAuthority(id);
       if (!entry || entry.kind !== kind) return c.json({ error: 'No authority entry has this URI', uri }, 404);
       const base = { Vary: 'Accept', 'Cache-Control': 'public, max-age=300', 'Access-Control-Allow-Origin': '*' };
@@ -1121,10 +1905,7 @@ app.get("/make-server-49c0e13c/resource/:kind/:id", async (c) => {
       if (format === 'html') {
         // Straight to the entity's own OPAC page (person, subject, place or hub), not a search.
         const page = new URL('/opac.html', linkedData.BASE_URI);
-        if (kind === 'agent') page.searchParams.set('person', entry.label);
-        else if (kind === 'topic') page.searchParams.set('subject', entry.label);
-        else if (kind === 'place') page.searchParams.set('place', entry.label);
-        else page.searchParams.set('hub', uri);
+        page.searchParams.set(...entityPageParams(kind, entry.label, uri));
         return c.body(null, 303, { ...base, Location: page.toString() });
       }
       // A hub lists the published works that are its expressions (bf:hasExpression).
@@ -1140,10 +1921,26 @@ app.get("/make-server-49c0e13c/resource/:kind/:id", async (c) => {
         : await linkedData.authorityNTriples(doc);
       return c.body(text, 200, { ...base, 'Content-Type': `${linkedData.MEDIA_TYPES[format]}; charset=utf-8` });
     }
-    const record = await recordStore.findPublishedByUri(uri);
-    if (!record) {
+    const found = await recordStore.findPublishedByUri(uri);
+    if (!found) {
+      // /resource/<kind>/<record id>: pages that lack the stored @id link the record's own id (sample books are
+      // stored as /work/s<isbn> but their id is sample-<isbn>). Forward to the record's real URI for that kind.
+      const byId = await recordStore.getPublishedRecord(id).catch(() => null);
+      const graph: any[] = Array.isArray(byId?.document?.['@graph']) ? byId!.document['@graph'] : [];
+      const typeName = kind.charAt(0).toUpperCase() + kind.slice(1);
+      const own = graph
+        .filter((n) => [].concat(n?.['@type'] ?? []).some((t: any) => String(t).endsWith(typeName)))
+        .map((n) => String(n?.['@id'] || ''))
+        .find((u) => u.startsWith(`${linkedData.BASE_URI}/${kind}/`) && u !== uri);
+      if (own) {
+        const ext = c.req.param('id').slice(id.length);
+        return c.body(null, 301, { Location: `${own}${ext}`, Vary: 'Accept', 'Access-Control-Allow-Origin': '*' });
+      }
       return c.json({ error: 'No published record has this URI', uri }, 404);
     }
+    // Who created and approved it, for the admin metadata LC writes (falls back to what the lookup gave).
+    const full = await recordStore.getPublishedRecord(found.id).catch(() => null);
+    const record = { ...found, document: linkedData.publishedDocument({ ...(full || {}), ...found, id: found.id, document: found.document }) };
     const alternates = (['jsonld', 'ttl', 'nt', 'rdf'] as const)
       .map((f) => `<${uri}.${f}>; rel="alternate"; type="${linkedData.MEDIA_TYPES[f]}"`)
       .join(', ');
@@ -1174,20 +1971,72 @@ app.get("/make-server-49c0e13c/resource/:kind/:id", async (c) => {
 // 🪪 Local authority file: Moon's own people, organizations, places and topics, each with a permanent
 // https://mooon.site/resource/<kind>/<id> address. Search is public (the entries are public data);
 // adding needs a signed-in account; merging two entries for one person needs an admin.
-const AUTHORITY_KINDS = ['agent', 'place', 'topic', 'hub'];
+const AUTHORITY_KINDS: string[] = [...ENTITY_KINDS];
+/** Adds (or finds) the entity for a name a record links; an existing entity gains the record's outside links
+ *  (LC, VIAF, Wikidata, ISNI, FAST, ORCID only). */
+async function addLinkedEntity(input: { kind: string; label: string; variants: string[]; sameAs: string[]; data: Record<string, unknown> }, by: string) {
+  const sameAs = input.sameAs.filter((u) => SAME_AS_HOSTS.test(u)).slice(0, 20);
+  const result = await recordStore.addAuthority({ kind: input.kind as any, label: input.label, variants: input.variants, sameAs, data: input.data }, by);
+  const missing = sameAs.filter((u) => !(result.authority.sameAs || []).includes(u));
+  if (result.existing && missing.length) await recordStore.addAuthoritySameAs(result.authority.id, missing).catch(() => null);
+  return result;
+}
+const KINDS_ERROR = `kind must be one of: ${ENTITY_KINDS.join(', ')}`;
+const entityStrings = (v: unknown, max: number): string[] => (Array.isArray(v) ? v : [])
+  .filter((s) => typeof s === 'string' && s.trim()).map((s: string) => s.trim().slice(0, 300)).slice(0, max);
+/** An entity's details (dates, agent type …): a plain object under 50 KB; an agent's type must be LC's. */
+function entityDetails(kind: string, raw: unknown): { data?: Record<string, unknown>; error?: string } {
+  const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : {};
+  if (JSON.stringify(data).length > 50_000) return { error: 'Details are too large' };
+  if (kind === 'agent' && data.agentType !== undefined && !(AGENT_TYPES as readonly string[]).includes(String(data.agentType))) {
+    return { error: `agentType must be one of: ${AGENT_TYPES.join(', ')}` };
+  }
+  // Agent records keep only public facts (S10): contact details and identity documents are refused.
+  if (kind === 'agent') {
+    const { removed } = withoutPrivateData(data);
+    if (removed.length) return { error: `Agent records keep no private details (contact details, identity documents): remove ${removed.join(', ')}` };
+  }
+  return { data };
+}
+/** The preferred form for each script (S10), kept only when it is one of the entity's names in that script. */
+const withPreferred = (data: Record<string, unknown>, label: string, variants: string[]) => {
+  if (data.preferredForms === undefined) return data;
+  const p = cleanPreferred(data.preferredForms, label, variants);
+  const { preferredForms: _p, ...rest } = data;
+  return Object.keys(p).length ? { ...rest, preferredForms: p } : rest;
+};
 const withUri = (a: any) => ({ ...a, uri: `${linkedData.BASE_URI}/${a.kind}/${a.id}` });
+// What the public sees of an entity: who added which value (S18) stays with signed-in cataloguers.
+const publicAuthority = (a: any) => ({ ...withUri(a), data: withoutOwners(a.data) });
 
 app.get("/make-server-49c0e13c/authorities", async (c) => {
   try {
     const q = (c.req.query('q') || '').trim().slice(0, 200);
     const kind = c.req.query('kind') || null;
-    if (kind && !AUTHORITY_KINDS.includes(kind)) return c.json({ error: 'kind must be agent, place, topic or hub' }, 400);
+    if (kind && !AUTHORITY_KINDS.includes(kind)) return c.json({ error: KINDS_ERROR }, 400);
     const limit = Math.min(Math.max(Number(c.req.query('limit')) || 20, 1), 100);
     const found = await recordStore.searchAuthorities(q, kind as any, limit);
-    return c.json({ authorities: found.map(withUri) }, 200, { 'Access-Control-Allow-Origin': '*' });
+    const signedIn = !!(await getSession(c));
+    return c.json({ authorities: found.map(signedIn ? withUri : publicAuthority) }, 200, { 'Access-Control-Allow-Origin': '*' });
   } catch (error) {
     console.error('Authority search error:', error);
     return c.json({ error: 'Authority search failed' }, 500);
+  }
+});
+
+// The entity that already has one of these outside links (?uri=…, repeatable; LC, VIAF, Wikidata …), so a
+// copy from LC or Wikidata opens Moon's existing entity instead of making a second one. Public, like search.
+app.get("/make-server-49c0e13c/authorities/by-link", async (c) => {
+  try {
+    const uris = (c.req.queries('uri') || []).map((u) => u.trim()).filter((u) => /^https?:\/\/\S{3,300}$/.test(u)).slice(0, 20);
+    if (!uris.length) return c.json({ error: 'uri: one or more outside links' }, 400);
+    const kind = c.req.query('kind') || null;
+    if (kind && !AUTHORITY_KINDS.includes(kind)) return c.json({ error: KINDS_ERROR }, 400);
+    const found = await recordStore.findAuthorityByLinks(uris, kind as any);
+    return c.json({ authority: found ? publicAuthority(found) : null }, 200, { 'Access-Control-Allow-Origin': '*' });
+  } catch (error) {
+    console.error('Authority by-link error:', error);
+    return c.json({ error: 'Failed to look up the link' }, 500);
   }
 });
 
@@ -1197,15 +2046,18 @@ app.post("/make-server-49c0e13c/authorities", async (c) => {
     if (!session) return c.json({ error: 'Sign in to add authority entries' }, 401);
     const body = await c.req.json().catch(() => ({}));
     const label = typeof body.label === 'string' ? body.label.trim() : '';
-    if (!AUTHORITY_KINDS.includes(body.kind)) return c.json({ error: 'kind must be agent, place, topic or hub' }, 400);
+    if (!AUTHORITY_KINDS.includes(body.kind)) return c.json({ error: KINDS_ERROR }, 400);
     if (!label || label.length > 300) return c.json({ error: 'A name (label) of up to 300 characters is required' }, 400);
-    const strings = (v: unknown, max: number): string[] => (Array.isArray(v) ? v : [])
-      .filter((s) => typeof s === 'string' && s.trim()).map((s: string) => s.trim().slice(0, 300)).slice(0, max);
-    const data = body.data && typeof body.data === 'object' && !Array.isArray(body.data) ? body.data : {};
-    if (JSON.stringify(data).length > 50_000) return c.json({ error: 'Details are too large' }, 413);
+    const { data, error: detailsError } = entityDetails(body.kind, body.data);
+    if (!data) return c.json({ error: detailsError }, 400);
+    const variants = entityStrings(body.variants, 50);
+    const sameAsNew = entityStrings(body.sameAs, 20);
+    const created = { label, variants, sameAs: sameAsNew, data: withPreferred(data, label, variants) };
+    const owned = applyOwnership({ label: '', variants: [], sameAs: [] }, created,
+      { username: session.username, library: await libraryOf(session.username), admin: session.role === 'admin' }, new Date().toISOString());
     const result = await recordStore.addAuthority({
-      kind: body.kind, label, variants: strings(body.variants, 50), sameAs: strings(body.sameAs, 20),
-      note: typeof body.note === 'string' ? body.note.slice(0, 2000) : undefined, data,
+      kind: body.kind, label, variants, sameAs: sameAsNew,
+      note: typeof body.note === 'string' ? body.note.slice(0, 2000) : undefined, data: withOwners(created.data, owned.owners),
     }, session.username);
     return c.json({ existing: result.existing, authority: withUri(result.authority) }, result.existing ? 200 : 201);
   } catch (error) {
@@ -1217,34 +2069,220 @@ app.post("/make-server-49c0e13c/authorities", async (c) => {
 // Super Admin: links the names and subjects of records saved before every save linked them. Works in
 // batches (offset / limit) so a large catalogue does not time out; each changed record gets a new version
 // noted "authority links", so it can be reverted from its history like any edit.
+/**
+ * Links the names, subjects, places and publishers of one batch of records (offset / limit) to entities, the
+ * way every save does. Each changed record gets a new version noted "authority links" (a published record's
+ * published version moves with it), so it can be reverted from its history like any edit.
+ */
+async function linkRecordsBatch(offset: number, limit: number, by: string) {
+  const records = (await recordStore.listRecords()).sort((a: any, b: any) => String(a.id).localeCompare(String(b.id)));
+  const batch = records.slice(offset, offset + limit);
+  let changed = 0, linked = 0, mirrored = 0;
+  const failed: string[] = [];
+  for (const rec of batch as any[]) {
+    try {
+      const document = JSON.parse(JSON.stringify(rec.document));
+      const upgraded = upgradeLegacyTerms(document);
+      const n = await linkAuthorities(document, (input) => addLinkedEntity(input, by), (a) => withUri(a).uri);
+      // LC-, VIAF- and Wikidata-linked headings get their Moon entity (the record itself is unchanged by this).
+      mirrored += await mirrorOutsideLinked(document, (input) => addLinkedEntity(input, by));
+      if (!n && !upgraded) continue;
+      await recordStore.saveRecord({ ...rec, document, saved: new Date().toISOString() }, by, 'authority links',
+        Number.isInteger(rec.version) ? rec.version : undefined);
+      changed++;
+      linked += n;
+    } catch (error) {
+      console.error(`Authority linking failed for ${rec.id}:`, error);
+      failed.push(rec.id);
+    }
+  }
+  const next = offset + batch.length < records.length ? offset + batch.length : null;
+  return { total: records.length, processed: batch.length, changed, linked, mirrored, failed, next };
+}
+
+// Super Admin: the library's shelf list (CSV or TSV, one row per copy) becomes copies on the right records
+// (copiesImport.tsx). { text, dryRun: true } only says what would happen; without dryRun, each record that gets
+// copies is saved as a new version noted "copies import" (a published record stays published), so it can be
+// undone from its history like any edit. A copy already on a record is never added twice.
+app.post("/make-server-49c0e13c/records/copies-import", async (c) => {
+  try {
+    const admin = await isAdminSession(c);
+    if (!admin) return c.json({ error: 'Super Admin session required' }, 403);
+    const body = await c.req.json().catch(() => ({}));
+    if (typeof body?.text !== 'string' || body.text.length > 2_000_000) return c.json({ error: 'Send { text: <the sheet as CSV or TSV> }' }, 400);
+    const { rows, problems } = parseCopiesTable(body.text);
+    if (!rows.length) return c.json({ error: problems[0] || 'No rows', problems }, 400);
+    const records = await recordStore.listRecords();
+    const plan = planImport(records as any[], rows);
+    const count = (st: string) => plan.filter((p) => p.status === st).length;
+    const summary = { rows: rows.length, add: count('add'), alreadyThere: count('already there'), noSuchBook: count('no such book'),
+      severalBooks: count('several books'), repeated: count('repeated in the sheet') };
+    const report = plan.map((p) => ({ line: p.line, status: p.status, recordId: p.recordId, title: p.title, isbn: p.row.isbn, shelfMark: p.row.shelfMark, library: p.row.library }));
+    const byId = new Map((records as any[]).map((r) => [r.id, r]));
+    // Copies without a call number take one from the library's call-number sequence (H6) when it is set to,
+    // one per edition (or the edition's own, when its copies share one).
+    const groupsByRecord = byRecord(plan);
+    const library = await libraryOf(admin.username);
+    const { data: callSeq } = await (getClient() as any).from("number_sequences").select("for_new_copies").eq("library", library).eq("kind", "callno").maybeSingle();
+    const wanted = callSeq?.for_new_copies === true
+      ? [...groupsByRecord].reduce((n, [id, groups]) => n + callNumbersWanted(byId.get(id)?.document, groups), 0) : 0;
+    (summary as any).callNumbers = wanted;
+    if (body.dryRun) return c.json({ dryRun: true, summary, problems, plan: report });
+    let callNumbers: string[] = [];
+    if (wanted) {
+      const { data: taken } = await (getClient() as any).rpc("moon_take_numbers", { p_library: library, p_kind: "callno", p_count: wanted });
+      callNumbers = (taken || []).map(String);
+    }
+    const salt = Date.now().toString(36);
+    let saved = 0, added = 0;
+    const failed: string[] = [];
+    for (const [recordId, groups] of groupsByRecord) {
+      const rec = byId.get(recordId);
+      try {
+        if (callNumbers.length) callNumbers = callNumbers.slice(giveCallNumbers(rec.document, groups, callNumbers));
+        let document = rec.document;
+        for (const g of groups) { document = withCopies(document, g.instance, g.rows, salt); added += g.rows.length; }
+        await recordStore.saveRecord({ ...rec, document, saved: new Date().toISOString() }, admin.username, 'copies import',
+          Number.isInteger(rec.version) ? rec.version : undefined);
+        saved++;
+      } catch (error) {
+        console.error(`Copies import failed for ${recordId}:`, error);
+        failed.push(recordId);
+      }
+    }
+    return c.json({ dryRun: false, summary, problems, plan: report, savedRecords: saved, addedCopies: added, failed });
+  } catch (error) {
+    console.error('Copies import error:', error);
+    return c.json({ error: 'The copies could not be imported' }, 500);
+  }
+});
+
+// Super Admin: links the records saved before every save linked them (the button in the account menu and on
+// the linked-data scorecard).
 app.post("/make-server-49c0e13c/authorities/link-records", async (c) => {
   try {
     const admin = await isAdminSession(c);
     if (!admin) return c.json({ error: 'Super Admin session required' }, 403);
     const offset = Math.max(0, Number(c.req.query('offset')) || 0);
     const limit = Math.min(100, Math.max(1, Number(c.req.query('limit')) || 50));
-    const records = (await recordStore.listRecords()).sort((a: any, b: any) => String(a.id).localeCompare(String(b.id)));
-    const batch = records.slice(offset, offset + limit);
-    let changed = 0, linked = 0;
-    const failed: string[] = [];
-    for (const rec of batch as any[]) {
-      try {
-        const document = JSON.parse(JSON.stringify(rec.document));
-        const n = await linkAuthorities(document, (input) => recordStore.addAuthority(input, admin.username), (a) => withUri(a).uri);
-        if (!n) continue;
-        await recordStore.saveRecord({ ...rec, document, saved: new Date().toISOString() }, admin.username, 'authority links',
-          Number.isInteger(rec.version) ? rec.version : undefined);
-        changed++;
-        linked += n;
-      } catch (error) {
-        console.error(`Authority linking failed for ${rec.id}:`, error);
-        failed.push(rec.id);
-      }
-    }
-    const next = offset + batch.length < records.length ? offset + batch.length : null;
-    return c.json({ total: records.length, processed: batch.length, changed, linked, failed, next });
+    return c.json(await linkRecordsBatch(offset, limit, admin.username));
   } catch (error) {
     console.error('Authority link-records error:', error);
+    return c.json({ error: 'Failed to link records to authorities' }, 500);
+  }
+});
+
+// The label cache (Phase 13 S19): refreshed by the nightly job (MOON_JOB_TOKEN) or by the Super Admin; read
+// by anyone. No route writes a label by hand.
+async function isJobCall(c: any): Promise<boolean> {
+  const expected = Deno.env.get('MOON_JOB_TOKEN') || '';
+  const given = c.req.header('X-Moon-Job-Token') || '';
+  const enc = new TextEncoder();
+  const [a, b] = await Promise.all([given, expected].map((x) => crypto.subtle.digest('SHA-256', enc.encode(x))));
+  return expected.length >= 32 && new Uint8Array(a).every((x, i) => x === new Uint8Array(b)[i]);
+}
+// The quality checker (quality.tsx, plan step D3): run each night by the job, or by the Super Admin on demand; it
+// reads the catalogue and keeps a report; it never changes data. Library staff read the report.
+const QUALITY_KEY = "moon:quality:report";
+async function runQualityCheck() {
+  const db: any = getClient();
+  // Page by page: the database gives at most 1,000 rows a request.
+  const recs: any[] = [];
+  for (let from = 0; from < 20000; from += 500) {
+    const { data, error } = await db.from("records").select("id, title, identifier_keys, title_key, document").is("deleted_at", null).order("id").range(from, from + 499);
+    if (error) throw new Error(error.message);
+    recs.push(...(data || []));
+    if (!data || data.length < 500) break;
+  }
+  const records = recs.map((r: any) => ({ id: r.id, title: r.title, identifier_keys: r.identifier_keys, title_key: r.title_key, first_contributor: workFacts(r.document).contributors[0] || null }));
+  const entities = (await recordStore.listAllAuthorities()) as any[];
+  const labels = await recordStore.allCachedLabels().catch(() => []);
+  const cache = new Map<string, any>(labels.map((l) => [l.uri, { uri: l.uri, labels: l.labels.map((x) => x.value).filter(Boolean), missing: !!l.missing }]));
+  const result = quality.report(records, entities.map((e) => ({ id: e.id, kind: e.kind, label: e.label, variants: e.variants, sameAs: e.sameAs, mergedInto: e.mergedInto })), cache);
+  await kv.set(QUALITY_KEY, result);
+  return result;
+}
+app.post("/make-server-49c0e13c/jobs/quality", async (c) => {
+  if (!(await isJobCall(c))) return c.json({ error: 'Job token required' }, 403);
+  try { const r = await runQualityCheck(); return c.json({ at: r.at, counts: r.counts, checked: r.checked }); }
+  catch (e: any) { console.error('Quality check:', e); return c.json({ error: 'The check failed' }, 500); }
+});
+app.post("/make-server-49c0e13c/quality/run", async (c) => {
+  if (!(await isAdminSession(c))) return c.json({ error: "Only the Super Admin runs the check by hand; it also runs each night" }, 403);
+  try { return c.json(await runQualityCheck()); }
+  catch (e: any) { console.error('Quality check:', e); return c.json({ error: 'The check failed' }, 500); }
+});
+app.get("/make-server-49c0e13c/quality", async (c) => {
+  const s = await getSession(c);
+  if (!s || !["admin", "reviewer", "cataloger"].includes(s.role)) return c.json({ error: "Library staff only" }, 403);
+  const stored = await kv.get(QUALITY_KEY).catch(() => null);
+  return c.json({ report: stored || null, canRun: s.role === "admin" });
+});
+
+// LC for the nightly runner: what Moon links to at LC and when each was last fetched; then the runner sends
+// back what it read from id.loc.gov (rows checked here: LC addresses only, LC-shaped labels).
+app.get("/make-server-49c0e13c/jobs/label-cache/lc", async (c) => {
+  if (!(await isJobCall(c))) return c.json({ error: 'Job token required' }, 403);
+  const [records, entities, cachedRows] = await Promise.all([recordStore.listPublishedRecords(), recordStore.listAllAuthorities(), recordStore.allCachedLabels()]);
+  const uris = labelCache.outsideUris([...records.map((r: any) => r.document), ...entities.map((e: any) => e.sameAs || [])]).filter((u) => labelCache.sourceOf(u) === 'lc');
+  const since = (await recordStore.labelState('lc-feed-read')) || new Date(Date.now() - labelCache.STALE_DAYS * 86_400_000).toISOString();
+  return c.json({ uris, cached: cachedRows.filter((r) => r.source === 'lc'), since });
+});
+app.post("/make-server-49c0e13c/jobs/label-cache/lc", async (c) => {
+  if (!(await isJobCall(c))) return c.json({ error: 'Job token required' }, 403);
+  const body = await c.req.json().catch(() => ({}));
+  const rows = (Array.isArray(body.rows) ? body.rows : []).slice(0, labelCache.MAX_PER_RUN).filter((r: any) =>
+    r && typeof r.uri === 'string' && labelCache.sourceOf(r.uri) === 'lc' && r.uri === labelCache.canonical(r.uri) && Array.isArray(r.labels) && r.labels.length <= 50
+    && r.labels.every((l: any) => typeof l?.value === 'string' && l.value.length <= 500 && (l.lang === undefined || (typeof l.lang === 'string' && l.lang.length <= 20))));
+  const at = new Date().toISOString();
+  await recordStore.storeLabels(rows.map((r: any) => ({ uri: r.uri, source: 'lc', labels: r.labels.map((l: any) => ({ value: l.value, ...(l.lang ? { lang: l.lang } : {}) })), ...(typeof r.sourceModified === 'string' ? { sourceModified: r.sourceModified.slice(0, 40) } : {}), fetchedAt: at, ...(r.missing ? { missing: true } : {}) })));
+  if (Number(body.lcFeedRead) > 0) await recordStore.setLabelState('lc-feed-read', at);
+  return c.json({ stored: rows.length, refused: (Array.isArray(body.rows) ? body.rows.length : 0) - rows.length });
+});
+app.post("/make-server-49c0e13c/jobs/label-cache", async (c) => {
+  if (!(await isJobCall(c))) return c.json({ error: 'Job token required' }, 403);
+  try { return c.json(await refreshLabelCache()); } catch (error) {
+    console.error('Label cache refresh error:', error);
+    return c.json({ error: 'Label cache refresh failed' }, 500);
+  }
+});
+app.post("/make-server-49c0e13c/admin/label-cache/refresh", async (c) => {
+  const session = await getSession(c);
+  if (session?.role !== 'admin') return c.json({ error: 'Only the Super Admin refreshes the label cache' }, 403);
+  try { return c.json(await refreshLabelCache()); } catch (error) {
+    console.error('Label cache refresh error:', error);
+    return c.json({ error: String(error) }, 500);
+  }
+});
+// What LC and Wikidata call things: ?uri=… (repeatable, up to 50). Public, as id.loc.gov and Wikidata are.
+app.get("/make-server-49c0e13c/labels", async (c) => {
+  const uris = [...new Set((c.req.queries('uri') || []).map((u) => labelCache.canonical(u)).filter((u) => labelCache.sourceOf(u)))].slice(0, 50);
+  if (!uris.length) return c.json({ error: 'uri: one or more LC or Wikidata addresses' }, 400, { 'Access-Control-Allow-Origin': '*' });
+  try {
+    const rows = await recordStore.cachedLabels(uris);
+    return c.json({ labels: Object.fromEntries(rows.filter((r) => !r.missing).map((r) => [r.uri, { source: r.source, labels: r.labels, fetchedAt: r.fetchedAt }])) }, 200,
+      { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=3600' });
+  } catch (error) {
+    console.error('Label lookup error:', error);
+    return c.json({ labels: {} }, 200, { 'Access-Control-Allow-Origin': '*' });
+  }
+});
+
+// The nightly job (GitHub Actions, .github/workflows/link-records.yml): the same linking, signed with the
+// MOON_JOB_TOKEN secret instead of a person's session. Without the secret set, the job is off.
+app.post("/make-server-49c0e13c/jobs/link-records", async (c) => {
+  const expected = Deno.env.get('MOON_JOB_TOKEN') || '';
+  const given = c.req.header('X-Moon-Job-Token') || '';
+  const enc = new TextEncoder();
+  const [a, b] = await Promise.all([given, expected].map((x) => crypto.subtle.digest('SHA-256', enc.encode(x))));
+  const same = expected.length >= 32 && new Uint8Array(a).every((x, i) => x === new Uint8Array(b)[i]);
+  if (!same) return c.json({ error: 'Job token required' }, 403);
+  try {
+    const offset = Math.max(0, Number(c.req.query('offset')) || 0);
+    const limit = Math.min(100, Math.max(1, Number(c.req.query('limit')) || 50));
+    return c.json(await linkRecordsBatch(offset, limit, 'moon-nightly'));
+  } catch (error) {
+    console.error('Nightly link-records error:', error);
     return c.json({ error: 'Failed to link records to authorities' }, 500);
   }
 });
@@ -1273,21 +2311,254 @@ app.post("/make-server-49c0e13c/authorities/report", async (c) => {
   }
 });
 
+// 🧩 One entity (Phase 10): the entry, its address, and how many records use it (public, like search).
+// The "Link entities" panel's work list: every entity, unlinked first, with what cataloguers decided before
+// (rejected candidates, "no match"). See reconcileQueue.tsx. Signed-in cataloguers only.
+app.get("/make-server-49c0e13c/authorities/reconcile-queue", async (c) => {
+  if (!(await getSession(c))) return c.json({ error: 'Sign in to link entities' }, 401);
+  try {
+    const entities = await recordStore.listAllAuthorities();
+    const stored = await kv.mget(entities.map((e: any) => NOTE_PREFIX + e.id)).catch(() => []);
+    const notes = new Map<string, unknown>(entities.map((e: any, i: number) => [e.id, (stored as any[])[i]]));
+    const rows = queueOf(entities as any[], notes).map(withUri);
+    return c.json({ total: rows.length, unlinked: rows.filter((r: any) => !r.linked).length, rows });
+  } catch (error) {
+    console.error('Reconcile queue error:', error);
+    return c.json({ error: 'Could not list the entities to link' }, 500);
+  }
+});
+
+app.get("/make-server-49c0e13c/authorities/:id", async (c) => {
+  try {
+    const entry = await recordStore.getAuthority(c.req.param('id'));
+    if (!entry) return c.json({ error: 'No entity with this id' }, 404);
+    const signedIn = !!(await getSession(c));
+    const withAddress = signedIn ? withUri(entry) : publicAuthority(entry);
+    // Records that point at the entity, or at the same thing in LC, VIAF or Wikidata.
+    const usage = await recordStore.authorityUsage(withAddress.uri, withAddress.sameAs || []);
+    // Where each outside link came from, for signed-in catalogers only (it names who added it).
+    const linkSources = (await getSession(c)) ? await recordStore.listLinkSources(withAddress.id).catch(() => []) : undefined;
+    return c.json({ authority: withAddress, usage, ...(linkSources ? { linkSources } : {}) }, 200, { 'Access-Control-Allow-Origin': '*' });
+  } catch (error) {
+    console.error('Entity read error:', error);
+    return c.json({ error: 'Failed to read the entity' }, 500);
+  }
+});
+
+// 🕸️ How an entity relates to other entities, read from the records that use it (public, like the entity):
+// who it worked with, what it wrote about, who published it and where. Each related entity is Moon's own
+// when Moon has it (found by its Moon address or by its LC, VIAF or Wikidata link).
+app.get("/make-server-49c0e13c/authorities/:id/relations", async (c) => {
+  try {
+    const entry = await recordStore.getAuthority(c.req.param('id'));
+    if (!entry) return c.json({ error: 'No entity with this id' }, 404);
+    const withAddress = withUri(entry);
+    const links = [withAddress.uri, ...(withAddress.sameAs || [])];
+    const usage = await recordStore.authorityUsage(withAddress.uri, withAddress.sameAs || []);
+    const records = (await Promise.all(usage.records.map((r) => recordStore.getRecord(r.id).catch(() => null))))
+      .filter((r): r is NonNullable<typeof r> => !!r)
+      .map((r) => ({ id: r.id, document: r.document }));
+    const titles = Object.fromEntries(usage.records.map((r) => [r.id, r.title]));
+    const related = await resolveRelated(relatedFrom(links, records), async (uri, kind) => {
+      const found = await recordStore.findAuthorityByLinks([uri], kind as any);
+      return found && found.id !== entry.id ? { id: found.id, label: found.label } : null;
+    });
+    const rows = related
+      .filter((r) => r.entityId !== entry.id)
+      .map((r) => ({ ...r, entityUri: r.entityId ? `${linkedData.BASE_URI}/${r.kind}/${r.entityId}` : null, titles: r.records.map((id) => titles[id] || id) }));
+    return c.json({ records: usage.count, read: records.length, relations: rows }, 200, { 'Access-Control-Allow-Origin': '*' });
+  } catch (error) {
+    console.error('Entity relations error:', error);
+    return c.json({ error: 'Failed to read the entity\'s relations' }, 500);
+  }
+});
+
+// 👣 The OPAC reports each page a reader opens. Robots and signed-in staff are not counted; no address is kept.
+app.post("/make-server-49c0e13c/opac/visit", async (c) => {
+  try {
+    const ua = c.req.header('user-agent') || '';
+    if (isBot(ua) || c.req.header('X-Moon-Session')) return c.json({ counted: false });
+    const visit = visitFrom(await c.req.json().catch(() => null));
+    if (!visit) return c.json({ error: 'kind: home, search, work, person, subject, hub, place, authors or subjects; ref: what was opened' }, 400);
+    const ip = (c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || '').split(',')[0].trim();
+    const day = visitDay();
+    const visitor = await visitorKey(ip, ua, day, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || 'moon');
+    const { error } = await (supabase as any).rpc('moon_record_visit', { p_day: day, p_visitor: visitor, p_kind: visit.kind, p_ref: visit.ref });
+    if (error) throw new Error(error.message);
+    return c.json({ counted: true });
+  } catch (error) {
+    console.error('OPAC visit error:', error);
+    return c.json({ counted: false }, 500);
+  }
+});
+
+// 📊 OPAC insights, anonymous (see opacInsights.tsx): once a day the OPAC says what kind of device, language,
+// country and source a visitor has; for each search, what was searched and how many results it found; and which
+// result a reader opened. Same daily hashed visitor key as /opac/visit, so nobody can be followed between days.
+// Robots and signed-in staff are not counted. The country is the request's own (never looked up from an address).
+app.post("/make-server-49c0e13c/opac/event", async (c) => {
+  try {
+    const ua = c.req.header('user-agent') || '';
+    if (isBot(ua) || c.req.header('X-Moon-Session')) return c.json({ counted: false });
+    const event = parseEvent(await c.req.json().catch(() => null));
+    if (!event) return c.json({ error: 'event: context, search or open (see opacInsights.tsx)' }, 400);
+    const ip = (c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for') || '').split(',')[0].trim();
+    const day = visitDay();
+    const visitor = await visitorKey(ip, ua, day, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || 'moon');
+    const db = supabase as any;
+    let result;
+    if (event.t === 'context') {
+      result = await db.rpc('moon_record_context', {
+        p_day: day, p_visitor: visitor, p_device: event.device, p_lang: event.lang, p_browser_lang: event.browserLang,
+        // The country the page reports (Cloudflare's own check of this site), else the request's, else unknown.
+        p_country: event.country || countryFrom(c.req.header('cf-ipcountry')), p_source: event.source, p_entry: event.entry,
+        p_hour: baghdadHour(),
+      });
+    } else if (event.t === 'action') {
+      result = await db.rpc('moon_record_action', { p_day: day, p_visitor: visitor, p_action: event.action });
+    } else if (event.t === 'end') {
+      result = await db.rpc('moon_record_end', { p_day: day, p_visitor: visitor, p_pages: event.pages, p_seconds: event.seconds });
+    } else if (event.t === 'search') {
+      result = await db.rpc('moon_record_search', {
+        p_day: day, p_visitor: visitor, p_query: event.query, p_results: event.results, p_script: event.script,
+        p_lang: event.lang, p_filters: event.filters, p_max: MAX_SEARCHES_PER_VISITOR_DAY,
+      });
+    } else {
+      result = await db.rpc('moon_record_open', { p_day: day, p_visitor: visitor, p_query: event.query, p_rank: event.rank });
+    }
+    if (result.error) throw new Error(result.error.message);
+    return c.json({ counted: true });
+  } catch (error) {
+    console.error('OPAC event error:', error);
+    return c.json({ counted: false }, 500);
+  }
+});
+
+// The dashboard's "What readers do" card (Super Admin only): searches that found nothing, the most searched,
+// devices, languages, countries and where readers came from, over ?days= (default 30).
+app.get("/make-server-49c0e13c/opac/insights", async (c) => {
+  try {
+    if (!(await isAdminSession(c))) return c.json({ error: 'Super Admin session required' }, 403);
+    const day = parseVisitDay(c.req.query('day'));
+    const days = day ? 1 : Math.min(366, Math.max(1, Number(c.req.query('days')) || 30));
+    const { data, error } = await (supabase as any).rpc('moon_insight_stats', { p_today: day || visitDay(), p_days: days });
+    if (error) throw new Error(error.message);
+    return c.json(data);
+  } catch (error) {
+    console.error('OPAC insights error:', error);
+    return c.json({ error: 'Could not read what readers do' }, 500);
+  }
+});
+
+// The dashboard's OPAC visitors card (Super Admin only): today, the last 7 days, each day of ?days= (default 30, up to 366),
+// or a single day's top records, searches and entities when ?day=YYYY-MM-DD is given.
+app.get("/make-server-49c0e13c/opac/visits", async (c) => {
+  try {
+    if (!(await isAdminSession(c))) return c.json({ error: 'Super Admin session required' }, 403);
+    const day = parseVisitDay(c.req.query('day'));
+    const days = day ? 1 : Math.min(366, Math.max(1, Number(c.req.query('days')) || 30));
+    const { data, error } = await (supabase as any).rpc('moon_visit_stats', { p_today: day || visitDay(), p_days: days });
+    if (error) throw new Error(error.message);
+    return c.json(data);
+  } catch (error) {
+    console.error('OPAC visits error:', error);
+    return c.json({ error: 'Could not read OPAC visitors' }, 500);
+  }
+});
+
+
+// Edits an entity (signed in). Body: { label, variants, sameAs, note, data, version }; version is the one
+// the editor loaded, and if someone saved since, 409 with the current entry. Every edit keeps the old state.
+app.put("/make-server-49c0e13c/authorities/:id", async (c) => {
+  try {
+    const session = await getSession(c);
+    if (!session) return c.json({ error: 'Sign in to edit entities' }, 401);
+    const id = c.req.param('id');
+    const current = await recordStore.getAuthority(id);
+    if (!current || current.mergedInto) return c.json({ error: 'No entity with this id (or it was merged)' }, 404);
+    const body = await c.req.json().catch(() => ({}));
+    const label = typeof body.label === 'string' ? body.label.trim() : '';
+    if (!label || label.length > 300) return c.json({ error: 'A name (label) of up to 300 characters is required' }, 400);
+    const sameAs = entityStrings(body.sameAs, 20);
+    const badLink = sameAs.find((u) => !SAME_AS_HOSTS.test(u));
+    if (badLink) return c.json({ error: `Not an LC, VIAF, Wikidata, FAST, ISNI or ORCID link: ${badLink}` }, 400);
+    const { data, error: detailsError } = entityDetails(current.kind, body.data);
+    if (!data) return c.json({ error: detailsError }, 400);
+    const variants = entityStrings(body.variants, 50).filter((v) => v !== label);
+    // Protected values (S18): what another library added stays unless that library or the Super Admin removes it.
+    const next = { label, variants, sameAs, data: withPreferred(data, label, variants) };
+    const ownership = applyOwnership(
+      { label: current.label, variants: current.variants || [], sameAs: current.sameAs || [], data: current.data || {} },
+      next, { username: session.username, library: await libraryOf(session.username), admin: session.role === 'admin' }, new Date().toISOString());
+    if (ownership.blocked.length) return c.json({ error: blockedMessage(ownership.blocked), protected: ownership.blocked }, 409);
+    const result = await recordStore.updateAuthority(id, {
+      label, variants, sameAs,
+      note: typeof body.note === 'string' ? body.note.slice(0, 2000) : null, data: withOwners(next.data, ownership.owners),
+    }, session.username, Number.isInteger(body.version) ? body.version : undefined);
+    if (result.status === 'conflict') return c.json({ error: 'Someone saved this entity since you opened it', authority: result.authority && withUri(result.authority) }, 409);
+    if (result.status === 'duplicate') return c.json({ error: 'Another entity of this kind already has this name', other: result.other && withUri(result.other) }, 409);
+    if (result.status !== 'ok' || !result.authority) return c.json({ error: 'No entity with this id (or it was merged)' }, 404);
+    return c.json({ authority: withUri(result.authority) });
+  } catch (error) {
+    console.error('Entity edit error:', error);
+    return c.json({ error: 'Failed to save the entity' }, 500);
+  }
+});
+
+// Earlier states of an entity, newest first (public: the entity is public data; who changed it is shown
+// to signed-in users only).
+app.get("/make-server-49c0e13c/authorities/:id/history", async (c) => {
+  try {
+    const signedIn = !!(await getSession(c));
+    const history = (await recordStore.authorityHistory(c.req.param('id')))
+      .map((h: any) => (signedIn ? h : { ...h, changedBy: undefined }));
+    return c.json({ history });
+  } catch (error) {
+    console.error('Entity history error:', error);
+    return c.json({ error: 'Failed to read the history' }, 500);
+  }
+});
+
 // Links a Moon authority entry to the same person, place or subject elsewhere (owl:sameAs).
 const SAME_AS_HOSTS = /^https?:\/\/(id\.loc\.gov\/(authorities|rwo)\/|viaf\.org\/viaf\/|(www\.)?wikidata\.org\/(wiki|entity)\/Q\d+$|id\.worldcat\.org\/fast\/|isni\.org\/isni\/|orcid\.org\/)/;
+// Each link keeps where it came from (Phase 13 S18): { uri, method?: person | reconcile | record | import,
+// confidence?: 0..1 (a machine match), evidence?: why (its reasons) }. Without a method it is a person's link.
 app.post("/make-server-49c0e13c/authorities/:id/same-as", async (c) => {
   try {
-    if (!(await getSession(c))) return c.json({ error: 'Sign in to link authority entries' }, 401);
+    const session = await getSession(c);
+    if (!session) return c.json({ error: 'Sign in to link authority entries' }, 401);
     const id = c.req.param('id');
     const body = await c.req.json().catch(() => ({}));
     const uri = typeof body?.uri === 'string' ? body.uri.trim() : '';
     if (!SAME_AS_HOSTS.test(uri) || uri.length > 300) return c.json({ error: 'Link to LC, VIAF, Wikidata, FAST, ISNI or ORCID' }, 400);
+    const method = ['person', 'reconcile', 'record', 'import'].includes(body?.method) ? body.method : 'person';
+    const confidence = typeof body?.confidence === 'number' && body.confidence >= 0 && body.confidence <= 1 ? Math.round(body.confidence * 1000) / 1000 : null;
+    const evidence = typeof body?.evidence === 'string' ? body.evidence.trim().slice(0, 500) : null;
     const updated = await recordStore.addAuthoritySameAs(id, [uri]);
     if (!updated) return c.json({ error: 'No authority entry with this id' }, 404);
+    await recordStore.addLinkSource(id, { uri, addedBy: session.username, method, confidence, evidence });
     return c.json({ authority: withUri(updated) });
   } catch (error) {
     console.error('Authority same-as error:', error);
     return c.json({ error: 'Failed to link the authority entry' }, 500);
+  }
+});
+
+// A cataloguer's decision on one entity: { reject: <candidate address> } | { noMatch: true } | { checked: true } | { clear: true }.
+app.post("/make-server-49c0e13c/authorities/:id/reconcile-note", async (c) => {
+  const session = await getSession(c);
+  if (!session) return c.json({ error: 'Sign in to link entities' }, 401);
+  try {
+    const id = c.req.param('id');
+    if (!/^[A-Za-z0-9._:-]{1,120}$/.test(id)) return c.json({ error: 'Not an entity id' }, 400);
+    const action = parseNoteAction(await c.req.json().catch(() => null));
+    if (!action) return c.json({ error: 'Send { reject: <address> }, { noMatch: true }, { checked: true } or { clear: true }' }, 400);
+    const note = applyNote(await kv.get(NOTE_PREFIX + id).catch(() => null), action, session.username);
+    await kv.set(NOTE_PREFIX + id, note);
+    return c.json({ note });
+  } catch (error) {
+    console.error('Reconcile note error:', error);
+    return c.json({ error: 'Could not save the decision' }, 500);
   }
 });
 
@@ -1296,13 +2567,81 @@ app.post("/make-server-49c0e13c/authorities/:id/merge", async (c) => {
     if (!(await isAdminSession(c))) return c.json({ error: 'Only an admin can merge authority entries' }, 403);
     const { into } = await c.req.json().catch(() => ({}));
     if (typeof into !== 'string' || !into) return c.json({ error: 'into (the entry to keep) is required' }, 400);
-    const ok = await recordStore.mergeAuthority(c.req.param('id'), into);
-    if (!ok) return c.json({ error: 'Both entries must exist, be unmerged, differ, and be of the same kind' }, 409);
+    const admin = await getSession(c);
+    const asked = await recordStore.requestEntityChange('merge', c.req.param('id'), into, 'Merged directly by the Super Admin', admin!.username);
+    const done = asked ? await recordStore.decideEntityRequest(asked.id, admin!.username, true) : null;
+    if (!done || done.status !== 'approved') return c.json({ error: 'Both entries must exist, be unmerged, differ, and be of the same kind' }, 409);
     const kept = await recordStore.getAuthority(into);
     return c.json({ merged: true, authority: kept && withUri(kept) });
   } catch (error) {
     console.error('Authority merge error:', error);
     return c.json({ error: 'Failed to merge the entries' }, 500);
+  }
+});
+
+// 🗳️ Merge and split requests (Phase 13 S18): any cataloger asks, with a reason; the Super Admin decides.
+// { kind: "merge", into, reason } asks to merge this entity into another; { kind: "split", reason } asks to
+// take this (merged) entity out of the one it was merged into. An approved merge can be split again exactly.
+app.post("/make-server-49c0e13c/authorities/:id/requests", async (c) => {
+  try {
+    const session = await getSession(c);
+    if (!session) return c.json({ error: 'Sign in to ask for a merge or split' }, 401);
+    const id = c.req.param('id');
+    const body = await c.req.json().catch(() => ({}));
+    const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
+    if (!reason || reason.length > 1000) return c.json({ error: 'Say why, in 1–1000 characters' }, 400);
+    let into = '';
+    if (body?.kind === 'merge') into = typeof body.into === 'string' ? body.into : '';
+    else if (body?.kind === 'split') into = (await recordStore.getAuthority(id))?.mergedInto || '';
+    else return c.json({ error: 'kind: merge or split' }, 400);
+    const request = into ? await recordStore.requestEntityChange(body.kind, id, into, reason, session.username) : null;
+    if (!request) return c.json({ error: body.kind === 'merge' ? 'Both entities must exist, be unmerged, differ, and be of the same kind' : 'This entity is not merged into another' }, 409);
+    return c.json({ request });
+  } catch (error) {
+    console.error('Entity request error:', error);
+    return c.json({ error: 'Failed to send the request' }, 500);
+  }
+});
+
+app.get("/make-server-49c0e13c/authorities/:id/merged", async (c) => {
+  try {
+    if (!(await getSession(c))) return c.json({ error: 'Sign in' }, 401);
+    return c.json({ merged: await recordStore.mergedInto(c.req.param('id')) });
+  } catch (error) {
+    console.error('Merged entities error:', error);
+    return c.json({ error: 'Failed to list merged entities' }, 500);
+  }
+});
+
+app.get("/make-server-49c0e13c/entity-requests", async (c) => {
+  try {
+    const session = await getSession(c);
+    if (!session) return c.json({ error: 'Sign in' }, 401);
+    const status = ['open', 'approved', 'declined'].includes(c.req.query('status') || '') ? c.req.query('status') as any : 'open';
+    const all = await recordStore.listEntityRequests(status);
+    // The Super Admin sees every request; a cataloger sees their own.
+    const admin = !!(await isAdminSession(c));
+    return c.json({ requests: admin ? all : all.filter((r) => r.askedBy === session.username), mayDecide: admin });
+  } catch (error) {
+    console.error('Entity requests list error:', error);
+    return c.json({ error: 'Failed to list requests' }, 500);
+  }
+});
+
+app.post("/make-server-49c0e13c/entity-requests/:rid/decide", async (c) => {
+  try {
+    if (!(await isAdminSession(c))) return c.json({ error: 'Only the Super Admin decides merges and splits' }, 403);
+    const session = await getSession(c);
+    const rid = Number(c.req.param('rid'));
+    if (!Number.isInteger(rid) || rid < 1) return c.json({ error: 'Invalid request' }, 400);
+    const { approve } = await c.req.json().catch(() => ({}));
+    if (typeof approve !== 'boolean') return c.json({ error: 'approve: true or false' }, 400);
+    const request = await recordStore.decideEntityRequest(rid, session!.username, approve);
+    if (!request) return c.json({ error: 'This request was already decided' }, 409);
+    return c.json({ request });
+  } catch (error) {
+    console.error('Entity request decide error:', error);
+    return c.json({ error: 'Failed to decide the request' }, 500);
   }
 });
 
@@ -1325,10 +2664,114 @@ app.post("/make-server-49c0e13c/records/check-duplicates", async (c) => {
 // Every word must match, however it is spelled (Arabic letter variants and diacritics are folded).
 // Same visibility rule as the list: the public and ?view=published search published versions only.
 // Registered before /records/:id so "search" is not read as a record id.
+// The published catalogue, read once into the search's fields (searchDocs.tsx) and kept for a minute, with every
+// entity's names in both scripts (as names.json gives the catalogue page): the server's search of the published
+// catalogue uses the catalogue page's own rules, so both answer a question the same way.
+// The published records themselves, read once a minute at most (plan step B3): the catalogue's full list and its
+// search share them, so neither rebuilds the published catalogue on every reader's visit.
+// The published records, shared by the catalogue's full list and its search.
+// How long the last build of each part took (Server-Timing, to see what a fresh server spends its time on).
+const catalogueTimings: Record<string, number> = {};
+const timed = async <T,>(name: string, job: Promise<T>): Promise<T> => { const t0 = performance.now(); try { return await job; } finally { catalogueTimings[name] = Math.round(performance.now() - t0); } };
+const publishedRecords = freshCache(async () => (await timed('records', recordStore.listPublishedRecords())) as any[]);
+const publishedRecordsCached = () => publishedRecords.get();
+
+const publishedIndex = freshCache(async (): Promise<Array<SearchDoc<any>>> => {
+  const [records, entities] = await Promise.all([publishedRecords.get(), timed('entities', recordStore.listAllAuthorities())]);
+  setEntityNames(entityNameForms(entities as any[], linkedData.BASE_URI));
+  const t0 = performance.now();
+  const docs = (records as any[]).map((record) => ({ record, work: searchableOf(record.document)! })).filter((d) => d.work);
+  catalogueTimings.index = Math.round(performance.now() - t0);
+  return docs;
+});
+const publishedSearchDocs = () => publishedIndex.get();
+
+// The published catalogue as the catalogue page builds it (opacResults.tsx): GET /records' list read into works, one
+// per book, with each record's list entry by id (to send the page's results). The entity names come with the index.
+const CATALOGUE_BASE = `${new URL(linkedData.BASE_URI).origin}/entity`;
+const publishedCatalogue = freshCache(async () => {
+  const [records] = await Promise.all([publishedRecords.get(), publishedIndex.get()]);
+  const t0 = performance.now();
+  const list = catalogueList(records as any[]);
+  // Read from a copy: the reader may fill in a node, and the cached records serve other routes as they are.
+  const works = catalogueWorks(JSON.parse(JSON.stringify(list)), CATALOGUE_BASE);
+  catalogueTimings.works = Math.round(performance.now() - t0);
+  return { works, entries: new Map<string, any>(list.map((e) => [e.id, e])) };
+});
+const workDecisions = freshCache(async () => parseDecisions(await kv.get(DECISIONS_KEY).catch(() => null)));
+
+/** The language code of a record's Work (…/languages/ara → ara), for the published search's language filter. */
+function languageCodeOf(document: any): string {
+  const work = (document?.['@graph'] || []).find((n: any) => [].concat(n?.['@type'] || []).some((t: any) => typeof t === 'string' && /(^|[:/])Work$/.test(t)));
+  const lang = [].concat(work?.['bf:language'] || [])[0] as any;
+  const id = typeof lang === 'string' ? lang : lang?.['@id'] || '';
+  return String(id).split('/').pop() || '';
+}
+
 app.get("/make-server-49c0e13c/records/search", async (c) => {
   try {
     const published = c.req.query('view') === 'published' || !(await getSession(c));
     const num = (v: string | undefined, d: number) => (v && /^\d+$/.test(v) ? Number(v) : d);
+    if (published && c.req.query('results') === 'catalogue') {
+      // The catalogue page's results (opacResults.tsx), one page of them with every filter's counts:
+      // ?text=<the words, without field:value parts>&q=<as typed, for books with some of the words>&f_<filter>=…&sort=&page=&group=0&lang=en
+      const t0 = performance.now();
+      const [{ works, entries }, decisions] = await Promise.all([publishedCatalogue.get(), workDecisions.get()]);
+      c.header('Server-Timing', [`catalogue;dur=${Math.round(performance.now() - t0)}`, ...Object.entries(catalogueTimings).map(([k, v]) => `${k};dur=${v}`), `uptime;dur=${Math.round(performance.now())}`].join(', '));
+      const params = new URL(c.req.url).searchParams;
+      const { sel, sort, page } = readState(params);
+      const typed = (params.get('q') || '').slice(0, 200);
+      const text = (params.get('text') ?? typed).slice(0, 200);
+      const lang = params.get('lang') === 'en' ? 'en' : 'ar';
+      const found = foundWorks(works, text);
+      const result = resultsPage(found.works, { sel, sort, page, grouped: params.get('group') !== '0', decisions, lang });
+      const activeFilters = Object.values(sel).some((v) => v?.length);
+      const partial = !result.groupCount && !activeFilters && typed.trim() ? partialMatches(works, typed, 6) : [];
+      const shown = [...result.groups.flatMap((g) => g.members), ...partial];
+      const reasons: Record<string, string> = {};
+      for (const w of shown) if (found.reasons[w.id]) reasons[w.id] = found.reasons[w.id];
+      return c.json({
+        groupCount: result.groupCount,
+        recordCount: result.recordCount,
+        pages: result.pages,
+        groups: result.groups.map((g) => ({ key: g.key, lead: g.lead.id, members: g.members.map((m) => m.id), evidence: g.evidence || [] })),
+        partial: partial.map((w) => w.id),
+        counts: result.counts,
+        ids: result.ids,
+        order: result.order,
+        reasons,
+        records: [...new Set(shown.map((w) => w.id))].map((id) => entries.get(id)).filter(Boolean),
+      }, 200, { 'Cache-Control': 'public, max-age=60' });
+    }
+    if (published) {
+      // One search: the catalogue page's rules over every published record, best first, in pages (20 unless asked).
+      const language = c.req.query('language');
+      const template = c.req.query('template');
+      const cataloger = c.req.query('cataloger');
+      const t0 = performance.now();
+      let docs = await publishedSearchDocs();
+      c.header('Server-Timing', [`catalogue;dur=${Math.round(performance.now() - t0)}`, ...Object.entries(catalogueTimings).map(([k, v]) => `${k};dur=${v}`), `uptime;dur=${Math.round(performance.now())}`].join(', '));
+      if (language) docs = docs.filter((d) => languageCodeOf(d.record.document) === language);
+      if (template) docs = docs.filter((d) => (d.record.metadata?.templateId || '') === template);
+      if (cataloger) docs = docs.filter((d) => d.record.cataloger === cataloger);
+      const limit = Math.min(num(c.req.query('limit'), 20), 200);
+      const offset = num(c.req.query('offset'), 0);
+      const query = (c.req.query('q') || '').slice(0, 200);
+      const all = searchDocs(docs, query, { matchWork, fuzzyMatchWork }, 0, 100000);
+      const count = (key: (r: any) => string) => all.results.reduce((acc: Record<string, number>, x) => { const k = key(x.record); if (k) acc[k] = (acc[k] || 0) + 1; return acc; }, {});
+      return c.json({
+        total: all.total,
+        offset,
+        limit,
+        records: all.results.slice(offset, offset + limit).map((x) => ({ ...x.record, score: x.score, reason: x.reason, nodeCount: x.record.document?.['@graph']?.length || 0 })),
+        facets: {
+          status: all.total ? { complete: all.total } : {},
+          cataloger: count((r) => r.cataloger || ''),
+          language: count((r) => languageCodeOf(r.document)),
+          template: count((r) => r.metadata?.templateId || ''),
+        },
+      }, 200, { 'Cache-Control': 'public, max-age=60' });
+    }
     const result = await recordStore.searchRecords({
       query: (c.req.query('q') || '').slice(0, 200),
       published,
@@ -1348,6 +2791,112 @@ app.get("/make-server-49c0e13c/records/search", async (c) => {
     console.error('Search records error:', error);
     return c.json({ error: 'Search failed' }, 500);
   }
+});
+
+// A link between two works (workRelations.tsx): { target: <record id or work address>, relationship: <LC term>,
+// remove?: true }. A reviewer or the Super Admin; the record is saved as a new version noted "work link" (a
+// published record stays published), so it can be undone from its history. The other book's page shows the
+// inverse by itself; nothing is written on it.
+app.post("/make-server-49c0e13c/records/:id/work-links", async (c) => {
+  const session = await getSession(c);
+  if (!canReview(session)) return c.json({ error: 'A reviewer or the Super Admin links works' }, 403);
+  try {
+    const body = await c.req.json().catch(() => ({}));
+    if (!isRelationTerm(body?.relationship)) return c.json({ error: 'relationship: one of the LC terms Moon knows (translationof, commentaryon, partof …)' }, 400);
+    const rec: any = await recordStore.getRecord(c.req.param('id'));
+    if (!rec) return c.json({ error: 'No record with this id' }, 404);
+    const target = typeof body?.target === 'string' ? body.target.trim() : '';
+    let targetUri = /^https?:\/\//.test(target) ? target : '';
+    if (!targetUri && target) {
+      const other: any = await recordStore.getRecord(target);
+      targetUri = other ? workNodeOf(other.document)?.['@id'] || '' : '';
+    }
+    const sourceWork = workNodeOf(rec.document)?.['@id'];
+    if (!targetUri || targetUri.length > 300) return c.json({ error: "target: the other book's record id or work address" }, 400);
+    if (targetUri === sourceWork) return c.json({ error: 'A work cannot be linked to itself' }, 400);
+    const document = body?.remove === true ? withoutRelation(rec.document, body.relationship, targetUri) : withRelation(rec.document, body.relationship, targetUri);
+    if (JSON.stringify(document) === JSON.stringify(rec.document)) {
+      return c.json({ unchanged: true, relations: readWorkRelations(workNodeOf(document)) });
+    }
+    await recordStore.saveRecord({ ...rec, document, saved: new Date().toISOString() }, session!.username, 'work link',
+      Number.isInteger(rec.version) ? rec.version : undefined);
+    return c.json({ unchanged: false, relations: readWorkRelations(workNodeOf(document)) });
+  } catch (error) {
+    console.error('Work link error:', error);
+    return c.json({ error: 'The link could not be saved' }, 500);
+  }
+});
+
+// Draft summaries (summaryDrafts.tsx). A reviewer or the Super Admin. Claude drafts from the record's own facts;
+// nothing is published until a reviewer approves the (possibly edited) text, which is then written into the record
+// as a new version noted "summary". Drafting needs the ANTHROPIC_API_KEY secret, like Ask Moon.
+const summaryDraftsEnabled = () => askEnabled();
+
+// The published records with no summary, each with its waiting draft (if any) and whether it has enough facts.
+app.get("/make-server-49c0e13c/records/summary-drafts", async (c) => {
+  if (!canReview(await getSession(c))) return c.json({ error: 'A reviewer or the Super Admin reviews summaries' }, 403);
+  try {
+    const records = (await recordStore.listPublishedRecords()).filter((r: any) => !hasSummary(r.document));
+    const drafts = await kv.mget(records.map((r: any) => DRAFT_PREFIX + r.id)).catch(() => []);
+    const rows = records.map((r: any, i: number) => {
+      const input = draftInput(r);
+      return { id: r.id, title: r.title, language: input.language, enoughFacts: input.enoughFacts, draft: (drafts as any[])[i] || null };
+    });
+    return c.json({ enabled: summaryDraftsEnabled(), total: rows.length, rows });
+  } catch (error) {
+    console.error('Summary drafts list error:', error);
+    return c.json({ error: 'Could not list the records without a summary' }, 500);
+  }
+});
+
+// Claude drafts a summary for one record (kept as a draft, never published by this).
+app.post("/make-server-49c0e13c/records/:id/summary-draft", async (c) => {
+  const session = await getSession(c);
+  if (!canReview(session)) return c.json({ error: 'A reviewer or the Super Admin drafts summaries' }, 403);
+  if (!summaryDraftsEnabled()) return c.json({ error: 'Drafting is off until the ANTHROPIC_API_KEY secret is set' }, 503);
+  try {
+    const rec: any = await recordStore.getPublishedRecord(c.req.param('id'));
+    if (!rec) return c.json({ error: 'No published record with this id' }, 404);
+    if (hasSummary(rec.document)) return c.json({ error: 'This record already has a summary' }, 409);
+    const input = draftInput(rec);
+    if (!input.enoughFacts) return c.json({ enoughFacts: false, error: 'The record has too few facts to say what the book is about' }, 422);
+    const out = await draftSummaryWithClaude(input.facts, input.language);
+    if (!out) return c.json({ error: 'Claude could not draft a summary this time' }, 502);
+    if (!out.enoughFacts || !out.summary.trim()) return c.json({ enoughFacts: false, error: 'Claude found too few facts to say what the book is about' }, 422);
+    const draft = { recordId: rec.id, summary: out.summary.trim().slice(0, MAX_SUMMARY), language: input.language, model: 'claude-opus-5-5', at: new Date().toISOString(), facts: input.facts };
+    await kv.set(DRAFT_PREFIX + rec.id, draft);
+    return c.json({ draft });
+  } catch (error) {
+    console.error('Summary draft error:', error);
+    return c.json({ error: 'The draft could not be made' }, 500);
+  }
+});
+
+// A reviewer approves a summary (the draft's text, edited or not): written into the record as a new version.
+app.post("/make-server-49c0e13c/records/:id/summary", async (c) => {
+  const session = await getSession(c);
+  if (!canReview(session)) return c.json({ error: 'A reviewer or the Super Admin approves summaries' }, 403);
+  try {
+    const approval = parseApproval(await c.req.json().catch(() => null));
+    if (!approval) return c.json({ error: `summary: 20 to ${MAX_SUMMARY} characters` }, 400);
+    const rec: any = await recordStore.getRecord(c.req.param('id'));
+    if (!rec) return c.json({ error: 'No record with this id' }, 404);
+    if (hasSummary(rec.document)) return c.json({ error: 'This record already has a summary' }, 409);
+    await recordStore.saveRecord({ ...rec, document: withSummary(rec.document, approval.summary), saved: new Date().toISOString() },
+      session!.username, 'summary', Number.isInteger(rec.version) ? rec.version : undefined);
+    await kv.del(DRAFT_PREFIX + rec.id).catch(() => {});
+    return c.json({ saved: true });
+  } catch (error) {
+    console.error('Summary approval error:', error);
+    return c.json({ error: 'The summary could not be saved' }, 500);
+  }
+});
+
+// A reviewer throws a draft away (the record is unchanged; a new draft can be asked for later).
+app.delete("/make-server-49c0e13c/records/:id/summary-draft", async (c) => {
+  if (!canReview(await getSession(c))) return c.json({ error: 'A reviewer or the Super Admin reviews summaries' }, 403);
+  await kv.del(DRAFT_PREFIX + c.req.param('id')).catch(() => {});
+  return c.json({ deleted: true });
 });
 
 // 📖 Load BIBFRAME Record
@@ -1376,34 +2925,17 @@ app.get("/make-server-49c0e13c/records", async (c) => {
   try {
     // Same rule as a single record: the public and ?view=published get published versions only.
     const published = c.req.query('view') === 'published' || !(await getSession(c));
-    const records = published ? await recordStore.listPublishedRecords() : await recordStore.listRecords();
+    const t0 = performance.now();
+    const records = published ? await publishedRecordsCached() : await recordStore.listRecords();
+    c.header('Server-Timing', `catalogue;dur=${Math.round(performance.now() - t0)}`);
 
-    const recordList = records
-      .map((record) => ({
-        id: record.id,
-        title: record.title || 'Untitled',
-        document: record.document,
-        metadata: record.metadata,
-        status: record.status,
-        cataloger: record.cataloger,
-        approvedBy: record.approvedBy,
-        approvedAt: record.approvedAt,
-        createdAt: record.createdAt || record.saved,
-        saved: record.saved,
-        version: record.version,
-        publishedVersion: record.publishedVersion,
-        assignedTo: record.assignedTo,
-        // The uploaded (or Open Library / Google Books) cover: the OPAC and the records list show it.
-        coverUrl: record.coverUrl,
-        nodeCount: record.document?.['@graph']?.length || 0,
-      }));
-
-    // Sort by saved date, newest first
-    recordList.sort((a: any, b: any) => new Date(b.saved).getTime() - new Date(a.saved).getTime());
+    // The fields the catalogue page reads, newest saved first (catalogueRecord.tsx; the server's catalogue results use it too).
+    const recordList = catalogueList(records as any[]);
     
     console.log(`[RECORDS] Listed ${recordList.length} records`);
     
-    return c.json({ records: recordList, count: recordList.length });
+    // The published list is the same for every reader: a browser may keep it for a minute.
+    return c.json({ records: recordList, count: recordList.length }, 200, published ? { 'Cache-Control': 'public, max-age=60' } : {});
   } catch (error) {
     console.error('List records error:', error);
     return c.json({ error: 'Failed to list records' }, 500);
@@ -1429,7 +2961,9 @@ async function reviewRecord(c: any, decision: 'complete' | 'needs-review') {
     const { reason } = await c.req.json().catch(() => ({}));
     if (decision === 'complete') {
       const current = await recordStore.getRecord(id);
-      const missing = current ? missingForPublish(current.document) : [];
+      // The gate, and the rules of the cataloguer's library (H10).
+      const rules = current ? await libraryRuleResult(await libraryOf(current.cataloger || admin.username), id, current.document).catch(() => null) : null;
+      const missing = current ? [...missingForPublish(current.document), ...(rules ? libraryRules.blockers(rules) : [])] : [];
       if (missing.length) {
         return c.json({ success: false, error: 'This record is missing required fields and cannot be published yet', missing }, 422);
       }
@@ -1438,7 +2972,10 @@ async function reviewRecord(c: any, decision: 'complete' | 'needs-review') {
     if (!record) {
       return c.json({ success: false, error: 'Record not found' }, 404);
     }
+    // The published catalogue changed: the next reader gets it now, not after the minute's cache.
+    publishedRecords.clear(); publishedIndex.clear();
     console.log(`[RECORDS] ${admin.username} set record ${id} -> ${decision} (v${record.version})`);
+    fireHooks(decision === 'complete' ? 'record.published' : 'record.returned', { id, title: record.title, version: record.version, status: decision });
     if (record.cataloger && record.cataloger !== admin.username) {
       await recordStore.notify(record.cataloger, decision === 'complete' ? 'approved' : 'returned', record, admin.username,
         typeof reason === 'string' ? reason.slice(0, 1000) : undefined);
@@ -1620,6 +3157,52 @@ app.post("/make-server-49c0e13c/records/:id/comments/:cid/resolve", async (c) =>
   }
 });
 
+// 💡 Suggest a change (Phase 13 S4): anyone signed in may suggest a new value for one field, with a reason;
+// the record's cataloger (or the Super Admin, when the record has none) is told. The cataloger or a reviewer
+// accepts it (the editor then puts the value in the field and saves as usual) or declines it, and the person
+// who suggested it is told. Nothing in the record changes on the server here.
+app.post("/make-server-49c0e13c/records/:id/suggestions", async (c) => {
+  try {
+    const a = await commentAccess(c);
+    if (a.error) return a.error;
+    const { field, body, value } = await c.req.json().catch(() => ({}));
+    if (typeof field !== 'string' || !/^[A-Za-z]+:[A-Za-z0-9_.-]{1,80}$/.test(field)) return c.json({ error: 'Invalid field' }, 400);
+    if (typeof value !== 'string' || !value.trim() || value.length > 4000) return c.json({ error: 'A suggested value needs 1–4000 characters' }, 400);
+    if (typeof body !== 'string' || !body.trim() || body.length > 2000) return c.json({ error: 'Say why, in 1–2000 characters' }, 400);
+    const suggestion = await recordStore.addSuggestion(a.record!.id, field, body, value.trim(), a.session!.username);
+    const to = a.record!.cataloger || SUPER_ADMIN_USERNAME;
+    if (to !== a.session!.username) {
+      await recordStore.notify(to, 'suggestion', a.record!, a.session!.username, `${field.split(':')[1]}: ${value.trim()}`.slice(0, 300));
+    }
+    return c.json({ suggestion });
+  } catch (error) {
+    console.error('Add suggestion error:', error);
+    return c.json({ error: 'Failed to add the suggestion' }, 500);
+  }
+});
+
+app.post("/make-server-49c0e13c/records/:id/suggestions/:cid/decide", async (c) => {
+  try {
+    const a = await commentAccess(c);
+    if (a.error) return a.error;
+    if (!a.mayWrite) return c.json({ error: "Only the Super Admin and the record's cataloger can accept or decline suggestions" }, 403);
+    const cid = Number(c.req.param('cid'));
+    if (!Number.isInteger(cid) || cid < 1) return c.json({ error: 'Invalid suggestion' }, 400);
+    const { accept } = await c.req.json().catch(() => ({}));
+    if (typeof accept !== 'boolean') return c.json({ error: 'accept: true or false' }, 400);
+    const suggestion = await recordStore.decideSuggestion(a.record!.id, cid, a.session!.username, accept);
+    if (!suggestion) return c.json({ error: 'This suggestion was already decided, or is not a suggestion' }, 409);
+    if (suggestion.author !== a.session!.username) {
+      await recordStore.notify(suggestion.author, accept ? 'suggestion_accepted' : 'suggestion_declined', a.record!, a.session!.username,
+        `${suggestion.field.split(':')[1]}: ${suggestion.suggested ?? ''}`.slice(0, 300));
+    }
+    return c.json({ suggestion });
+  } catch (error) {
+    console.error('Decide suggestion error:', error);
+    return c.json({ error: 'Failed to update the suggestion' }, 500);
+  }
+});
+
 // ✏️ Who is editing: the editor calls this every half minute while a record is open, and gets back the
 // other catalogers active on it, so it can warn "<username> is working on this record".
 app.post("/make-server-49c0e13c/records/:id/editing", async (c) => {
@@ -1647,6 +3230,25 @@ app.delete("/make-server-49c0e13c/records/:id/editing", async (c) => {
   } catch (error) {
     console.error('Editing leave error:', error);
     return c.json({ error: 'Failed to update who is editing' }, 500);
+  }
+});
+
+// 🟢 Live editing: a 60-second pass to join the record's live room (wss://mooon.site/live/records/:id),
+// where catalogers on the same record see each other at once. Off (503) until the LIVE_TICKET_SECRET
+// secret is set here and in the Cloudflare Worker; the heartbeat above keeps working either way.
+app.post("/make-server-49c0e13c/records/:id/live-ticket", async (c) => {
+  try {
+    const session = await getSession(c);
+    if (!session) return c.json({ error: 'Sign in to edit records' }, 401);
+    const secret = Deno.env.get('LIVE_TICKET_SECRET');
+    if (!liveTicketsEnabled(secret)) return c.json({ error: 'Live editing is off' }, 503);
+    const recordId = c.req.param('id');
+    if (!/^[A-Za-z0-9_.:-]{1,200}$/.test(recordId)) return c.json({ error: 'Invalid record' }, 400);
+    const ticket = await signLiveTicket(secret, { username: session.username, recordId });
+    return c.json({ ticket, url: liveRoomUrl(recordId), expiresIn: 60 });
+  } catch (error) {
+    console.error('Live ticket error:', error);
+    return c.json({ error: 'Failed to start live editing' }, 500);
   }
 });
 
@@ -1762,139 +3364,10 @@ app.delete("/make-server-49c0e13c/records/:id", async (c) => {
 // ══════════════════════════════��════════════════════════════
 
 
-// 📋 List Moon Engine Records
-app.get("/make-server-49c0e13c/moon-engine/records", async (c) => {
-  try {
-    const records = await kv.getByPrefix('moon-engine:record:');
-    
-    const recordList = records.map((r: string) => {
-      const record = JSON.parse(r);
-      return {
-        id: record.id,
-        title: record.title,
-        saved: record.saved,
-        nodeCount: record.document?.['@graph']?.length || 0,
-        document: record.document
-      };
-    });
-    
-    // Sort by saved date, newest first
-    recordList.sort((a, b) => new Date(b.saved).getTime() - new Date(a.saved).getTime());
-    
-    console.log(`[MOON ENGINE] Listed ${recordList.length} records`);
-    
-    return c.json({ records: recordList, count: recordList.length });
-  } catch (error) {
-    console.error('Moon Engine list error:', error);
-    return c.json({ error: 'Failed to list Moon Engine records' }, 500);
-  }
-});
-
-// 📖 Load Single Moon Engine Record
-app.get("/make-server-49c0e13c/moon-engine/records/:id", async (c) => {
-  try {
-    const id = c.req.param('id');
-    const recordKey = `moon-engine:record:${id}`;
-    
-    const recordData = await kv.get(recordKey);
-    if (!recordData) {
-      return c.json({ error: 'Record not found' }, 404);
-    }
-    
-    const record = JSON.parse(recordData);
-    console.log(`[MOON ENGINE] Loaded record ${id}`);
-    
-    return c.json(record);
-  } catch (error) {
-    console.error('Moon Engine load error:', error);
-    return c.json({ error: 'Failed to load Moon Engine record' }, 500);
-  }
-});
-
 
 // ═══════════════════════════════════════════════════════════
 // 🌐 VIAF PROXY (CORS Workaround)
 // ═══════════════════════════════════════════════════════════
-
-// 🔍 VIAF AutoSuggest Search
-app.get("/make-server-49c0e13c/viaf/search", async (c) => {
-  try {
-    const query = c.req.query('q');
-    
-    if (!query || query.trim().length === 0) {
-      return c.json({ results: [] });
-    }
-    
-    const url = `https://viaf.org/viaf/AutoSuggest?query=${encodeURIComponent(query)}`;
-    console.log('[VIAF Proxy] Searching:', query);
-    
-    const response = await fetch(url, { 
-      headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(8000)
-    });
-    
-    if (!response.ok) {
-      console.log(`[VIAF Proxy] ⚠️ VIAF search returned ${response.status} for query: ${query}`);
-      // Return empty results instead of error for search failures
-      return c.json({ results: [], count: 0, warning: `VIAF returned ${response.status}` });
-    }
-    
-    const data = await response.json();
-    const results = data?.result || [];
-    
-    const formattedResults = results.map((item: any, index: number) => ({
-      source: 'VIAF',
-      id: item.viafid || item.recordID || '',
-      label: item.term || item.displayForm || '',
-      description: buildViafDescription(item),
-      uri: `https://viaf.org/viaf/${item.viafid || item.recordID}`,
-      score: 1.0 - (index * 0.05)
-    }));
-    
-    console.log(`[VIAF Proxy] ✅ Found ${formattedResults.length} results`);
-    return c.json({ results: formattedResults, count: formattedResults.length });
-    
-  } catch (error) {
-    console.error('[VIAF Proxy] ❌ Error:', error);
-    // Return empty results gracefully instead of throwing
-    return c.json({ results: [], count: 0, warning: error instanceof Error ? error.message : String(error) });
-  }
-});
-
-// 📖 VIAF Person Details
-app.get("/make-server-49c0e13c/viaf/details/:viafId", async (c) => {
-  try {
-    const viafId = c.req.param('viafId');
-    const url = `https://viaf.org/viaf/${viafId}/viaf.json`;
-    
-    console.log('[VIAF Proxy] Fetching details:', viafId);
-    
-    const response = await fetch(url, {
-      headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(10000)
-    });
-    
-    if (!response.ok) {
-      console.log(`[VIAF Proxy] ⚠️ VIAF returned ${response.status} for ${viafId}`);
-      
-      // Return appropriate status code based on VIAF response
-      if (response.status === 404) {
-        return c.json({ error: 'VIAF record not found', viafId }, 404);
-      }
-      
-      return c.json({ error: `VIAF returned ${response.status}`, viafId }, response.status);
-    }
-    
-    const data = await response.json();
-    console.log('[VIAF Proxy] ✅ Details fetched');
-    
-    return c.json(data);
-    
-  } catch (error) {
-    console.error('[VIAF Proxy] ❌ Error:', error);
-    return c.json({ error: error instanceof Error ? error.message : String(error) }, 500);
-  }
-});
 
 // Helper function for VIAF description
 function buildViafDescription(item: any): string {
@@ -1906,319 +3379,6 @@ function buildViafDescription(item: any): string {
 }
 
 
-
-// BIBFRAME Search - searches id.loc.gov using the official API format
-app.get("/make-server-49c0e13c/search-bibframe", async (c) => {
-  try {
-    const query = c.req.query('q');
-    
-    if (!query) {
-      return c.json({ error: 'Query parameter required' }, 400);
-    }
-
-    // Search LOC BIBFRAME Works using the official API format
-    // https://id.loc.gov/search/?q=<search_term>&q=cs:http://id.loc.gov/resources/works&format=json
-    const searchUrl = `https://id.loc.gov/search/?q=${encodeURIComponent(query)}&q=cs:http://id.loc.gov/resources/works&format=json`;
-    
-    console.log('Searching LOC BIBFRAME:', searchUrl);
-    
-    const searchResponse = await fetch(searchUrl, {
-      headers: {
-        'Accept': 'application/json',
-      }
-    });
-    
-    if (!searchResponse.ok) {
-      console.error('LOC search failed:', searchResponse.status, searchResponse.statusText);
-      throw new Error('LOC search failed');
-    }
-
-    const searchData = await searchResponse.json();
-    console.log(`Found ${searchData.length} results from LOC`);
-    
-    const results = [];
-
-    // Process search results according to LOC API response format
-    // Each hit has: atom:link, aLabel, title, uri, token, hits
-    for (const hit of searchData.slice(0, 20)) {
-      try {
-        const uri = hit.uri;
-        
-        // Skip records without a valid URI
-        if (!uri) {
-          console.log('Skipping record without URI:', hit.title || 'Untitled');
-          continue;
-        }
-        
-        const title = hit.title || 'Untitled';
-        const aLabel = hit.aLabel || ''; // Contains "Title / Author" format
-        
-        // Extract author from aLabel (format: "Title / Author")
-        const authors: string[] = [];
-        if (aLabel) {
-          const parts = aLabel.split(' / ');
-          if (parts.length > 1) {
-            authors.push(parts[1].trim());
-          }
-        }
-        
-        // Try to fetch detailed metadata to get ISBN for cover image
-        let isbn = undefined;
-        let cover = undefined;
-        let resourceType = undefined;
-        let publicationDate = undefined;
-        
-        try {
-          // Fetch details with valid URI
-          
-          // Fetch the work's instance to get ISBN
-          const detailResponse = await fetch(`${uri}.json`, {
-            headers: { 'Accept': 'application/json' }
-          });
-          
-          if (detailResponse.ok) {
-            const detailData = await detailResponse.json();
-            const workData = detailData[uri];
-            
-            // Get work type
-            if (workData?.['@type']) {
-              const types = Array.isArray(workData['@type']) ? workData['@type'] : [workData['@type']];
-              for (const type of types) {
-                if (typeof type === 'string' && type.includes('bibframe')) {
-                  resourceType = type.replace('http://id.loc.gov/ontologies/bibframe/', 'bf:');
-                  break;
-                }
-              }
-            }
-            
-            // Try to find instances to get ISBN
-            const instances = workData?.['http://id.loc.gov/ontologies/bibframe/hasInstance'] || [];
-            for (const instance of instances) {
-              const instanceUri = typeof instance === 'string' ? instance : instance['@id'];
-              if (instanceUri) {
-                try {
-                  const instanceResponse = await fetch(`${instanceUri}.json`);
-                  if (instanceResponse.ok) {
-                    const instanceData = await instanceResponse.json();
-                    const instanceResource = instanceData[instanceUri];
-                    
-                    // Extract ISBN
-                    const identifiers = instanceResource?.['http://id.loc.gov/ontologies/bibframe/identifiedBy'] || [];
-                    for (const id of identifiers) {
-                      const idUri = typeof id === 'string' ? id : id['@id'];
-                      if (idUri) {
-                        const idData = instanceData[idUri];
-                        const types = idData?.['@type'] || [];
-                        if (types.includes('http://id.loc.gov/ontologies/bibframe/Isbn')) {
-                          const values = idData['http://www.w3.org/1999/02/22-rdf-syntax-ns#value'] || [];
-                          if (values.length > 0) {
-                            isbn = values[0]['@value'];
-                            break;
-                          }
-                        }
-                      }
-                    }
-                    
-                    if (isbn) break;
-                  }
-                } catch (err) {
-                  // Continue to next instance
-                  continue;
-                }
-              }
-            }
-            
-            // Extract publication date
-            const originDate = workData?.['http://id.loc.gov/ontologies/bibframe/originDate'];
-            if (originDate && originDate.length > 0) {
-              publicationDate = originDate[0]['@value'];
-            }
-          }
-        } catch (err) {
-          console.log(`Error fetching details for ${uri}:`, err instanceof Error ? err.message : String(err));
-          // Continue with basic information even if detail fetch fails
-        }
-        
-        // Get cover from Open Library if ISBN exists
-        if (isbn) {
-          cover = `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg`;
-        }
-
-        results.push({
-          title,
-          authors,
-          isbn,
-          cover,
-          bibframe_uri: uri,
-          type: resourceType,
-          date: publicationDate,
-        });
-      } catch (err) {
-        console.error('Error processing search result:', err);
-        continue;
-      }
-    }
-
-    console.log(`Processed ${results.length} results successfully`);
-    return c.json({ results });
-  } catch (error) {
-    console.error('BIBFRAME search error:', error);
-    return c.json({ error: 'Search failed', results: [] }, 500);
-  }
-});
-
-// Load BIBFRAME resource details - comprehensive parser
-app.get("/make-server-49c0e13c/load-bibframe", async (c) => {
-  try {
-    const uri = c.req.query('uri');
-    
-    if (!uri) {
-      return c.json({ error: 'URI parameter required' }, 400);
-    }
-
-    console.log('Loading BIBFRAME resource:', uri);
-
-    // Fetch JSON-LD representation
-    const response = await fetch(`${uri}.json`, {
-      headers: {
-        'Accept': 'application/json',
-      }
-    });
-    
-    if (!response.ok) {
-      console.error('Failed to fetch resource:', response.status, response.statusText);
-      throw new Error('Failed to fetch resource');
-    }
-
-    const jsonLdData = await response.json();
-    console.log('Fetched JSON-LD data for', uri);
-    
-    // Parse JSON-LD into Moon BIBFRAME structure
-    const record = parseJSONLD(jsonLdData, uri);
-    
-    console.log('Successfully parsed BIBFRAME record');
-    return c.json(record);
-  } catch (error) {
-    console.error('Load BIBFRAME error:', error);
-    return c.json({ error: 'Failed to load resource' }, 500);
-  }
-});
-
-// Parse JSON-LD endpoint for file imports
-app.post("/make-server-49c0e13c/parse-jsonld", async (c) => {
-  try {
-    const { jsonld } = await c.req.json();
-    
-    if (!jsonld) {
-      return c.json({ error: 'jsonld parameter required' }, 400);
-    }
-
-    console.log('Parsing JSON-LD from file upload');
-    
-    // Extract work URI from the data
-    let workUri = '';
-    
-    if (Array.isArray(jsonld)) {
-      // Find Work in array
-      const workItem = jsonld.find((item: any) => 
-        item['@type']?.includes('Work') || item['@type']?.includes('bf:Work')
-      );
-      if (workItem) {
-        workUri = workItem['@id'] || workItem['@about'];
-      }
-    } else if (jsonld['@graph']) {
-      // JSON-LD with @graph
-      const workItem = jsonld['@graph'].find((item: any) => 
-        item['@type']?.includes('Work') || item['@type']?.includes('bf:Work')
-      );
-      if (workItem) {
-        workUri = workItem['@id'] || workItem['@about'];
-      }
-    } else {
-      // Single object or LOC format
-      // Find the first Work URI in the keys
-      const keys = Object.keys(jsonld);
-      workUri = keys.find(key => 
-        key.startsWith('http') && 
-        jsonld[key]['@type']?.some((t: string) => t.includes('Work'))
-      ) || keys[0];
-    }
-    
-    if (!workUri) {
-      // Return as-is if we can't parse
-      return c.json(jsonld);
-    }
-    
-    const record = parseJSONLD(jsonld, workUri);
-    return c.json(record);
-  } catch (error) {
-    console.error('Parse JSON-LD error:', error);
-    return c.json({ error: 'Failed to parse JSON-LD' }, 500);
-  }
-});
-
-// Parse RDF/XML endpoint for file imports
-app.post("/make-server-49c0e13c/parse-rdfxml", async (c) => {
-  try {
-    const { rdfxml } = await c.req.json();
-    
-    if (!rdfxml) {
-      return c.json({ error: 'rdfxml parameter required' }, 400);
-    }
-
-    console.log('Parsing RDF/XML from file upload');
-    
-    // Extract Work URI from RDF/XML
-    const workUriMatch = rdfxml.match(/bf:Work.*?rdf:about="([^"]+)"/);
-    const workUri = workUriMatch ? workUriMatch[1] : `http://example.org/work/${Date.now()}`;
-    
-    // Try to fetch JSON-LD version from LOC if it's a LOC URI
-    if (workUri.startsWith('http://id.loc.gov')) {
-      try {
-        const jsonResponse = await fetch(`${workUri}.json`);
-        if (jsonResponse.ok) {
-          const jsonLdData = await jsonResponse.json();
-          const record = parseJSONLD(jsonLdData, workUri);
-          return c.json(record);
-        }
-      } catch (err) {
-        console.error('Failed to fetch JSON-LD for RDF URI:', err);
-      }
-    }
-    
-    // If we can't get JSON-LD, return basic structure
-    // In a production system, you'd use a full RDF/XML parser here
-    return c.json({
-      '@context': {
-        bf: 'http://id.loc.gov/ontologies/bibframe/',
-        rdfs: 'http://www.w3.org/2000/01/rdf-schema#',
-        rdf: 'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
-      },
-      work: {
-        '@type': 'bf:Work',
-        '@id': workUri,
-        'bf:title': {
-          '@type': 'bf:Title',
-          'bf:mainTitle': 'Imported from RDF/XML - please complete',
-        },
-      },
-      instance: {
-        '@type': 'bf:Instance',
-        '@id': `${workUri}/instance`,
-        'bf:instanceOf': { '@id': workUri },
-      },
-      metadata: {
-        created: new Date().toISOString(),
-        modified: new Date().toISOString(),
-        cataloger: 'Imported from RDF/XML',
-        resourceType: 'Imported Record',
-      },
-    });
-  } catch (error) {
-    console.error('Parse RDF/XML error:', error);
-    return c.json({ error: 'Failed to parse RDF/XML' }, 500);
-  }
-});
 
 // Import BIBFRAME RDF/XML - accepts RDF/XML directly for import
 app.post("/make-server-49c0e13c/import-bibframe-rdf", async (c) => {
@@ -2288,212 +3448,6 @@ app.post("/make-server-49c0e13c/import-bibframe-rdf", async (c) => {
   } catch (error) {
     console.error('Import BIBFRAME RDF error:', error);
     return c.json({ error: 'Failed to import RDF' }, 500);
-  }
-});
-
-// Authority Search - NAF, VIAF, Wikidata, GeoNames
-app.get("/make-server-49c0e13c/search-authority", async (c) => {
-  try {
-    const query = c.req.query('q');
-    const source = c.req.query('source') || 'naf-personal';
-    
-    if (!query) {
-      return c.json({ error: 'Query parameter required' }, 400);
-    }
-
-    let results = [];
-
-    if (source.startsWith('naf-')) {
-      // Use LOC suggest API for faster results
-      const suggestUrl = `https://id.loc.gov/authorities/names/suggest/?q=${encodeURIComponent(query)}`;
-      const response = await fetch(suggestUrl);
-      
-      if (response.ok) {
-        const data = await response.json();
-        
-        for (const item of (data[1] || []).slice(0, 10)) {
-          const index = data[1].indexOf(item);
-          const uri = data[3]?.[index];
-          const description = data[2]?.[index] || '';
-          
-          if (uri) {
-            results.push({
-              uri,
-              label: item,
-              description: description,
-              type: 'Name Authority',
-              source: 'LOC',
-            });
-          }
-        }
-      }
-    } else if (source === 'naf-geographic') {
-      // LOC Geographic Names
-      const suggestUrl = `https://id.loc.gov/authorities/subjects/suggest/?q=${encodeURIComponent(query)}`;
-      const response = await fetch(suggestUrl);
-      
-      if (response.ok) {
-        const data = await response.json();
-        
-        for (const item of (data[1] || []).slice(0, 10)) {
-          const index = data[1].indexOf(item);
-          const uri = data[3]?.[index];
-          
-          if (uri && uri.includes('geographic')) {
-            results.push({
-              uri,
-              label: item,
-              type: 'Geographic',
-              source: 'LOC',
-            });
-          }
-        }
-      }
-    } else if (source === 'viaf') {
-      // Search VIAF with better query
-      const searchUrl = `https://viaf.org/viaf/AutoSuggest?query=${encodeURIComponent(query)}`;
-      const response = await fetch(searchUrl);
-      
-      if (response.ok) {
-        const data = await response.json();
-        const records = data?.result || [];
-        
-        for (const record of records.slice(0, 10)) {
-          if (record.viafid && record.term) {
-            results.push({
-              uri: `https://viaf.org/viaf/${record.viafid}`,
-              label: record.term,
-              description: record.nametype || '',
-              type: record.nametype || 'Person',
-              source: 'VIAF',
-            });
-          }
-        }
-      }
-    } else if (source === 'wikidata') {
-      // Search Wikidata
-      const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(query)}&language=en&format=json&limit=10&origin=*`;
-      const response = await fetch(searchUrl);
-      
-      if (response.ok) {
-        const data = await response.json();
-        
-        for (const item of data.search || []) {
-          results.push({
-            uri: `https://www.wikidata.org/entity/${item.id}`,
-            label: item.label || item.id,
-            description: item.description || '',
-            type: item.description || 'Entity',
-            source: 'Wikidata',
-          });
-        }
-      }
-    } else if (source === 'geonames') {
-      // GeoNames API (requires username - using demo account)
-      const searchUrl = `http://api.geonames.org/searchJSON?q=${encodeURIComponent(query)}&maxRows=10&username=demo`;
-      const response = await fetch(searchUrl);
-      
-      if (response.ok) {
-        const data = await response.json();
-        
-        for (const place of data.geonames || []) {
-          results.push({
-            uri: `https://www.geonames.org/${place.geonameId}`,
-            label: place.name,
-            description: `${place.adminName1 || ''}, ${place.countryName || ''}`.replace(/^, /, ''),
-            type: place.fcodeName || 'Geographic',
-            source: 'GeoNames',
-          });
-        }
-      }
-    } else if (source === 'afiqa') {
-      // AFIQA (Arabic Federated Identification and Qualification of Authorities)
-      // Linked data authority records for Arabic scholars
-      const afiqaAuthors = [
-        {
-          id: '24',
-          name: 'الجواهري، محمد مهدي، 1899-1997',
-          description: 'شاعر عراقي، شاعر العرب الأكبر',
-          uri: 'https://afiqa.net/authority/24',
-          isni: '0000000122843672',
-          qid: 'Q4121866',
-          lccn: 'PJ7840.A85',
-          occupation: 'الشعراء',
-          fieldOfActivity: 'الشعر العربي',
-          birthDate: '1899-07-26',
-          deathDate: '1997-07-27'
-        },
-        {
-          id: '1421',
-          name: 'الوائلي، احمد، 1347-1423 هجري',
-          description: 'خطيب وعالم دين شيعي عراقي',
-          uri: 'https://afiqa.net/authority/1421',
-          isni: '0000000061605813',
-          qid: 'Q4165199',
-          occupation: 'رجال الدين الشيعة، الخطباء الشيعة',
-          fieldOfActivity: 'الاسلام، الخطب الدينية الاسلامية',
-          birthDate: '1928',
-          deathDate: '2003'
-        },
-        {
-          id: '2031',
-          name: 'السامرائي، فاضل صالح، 1933-',
-          description: 'عالم لغوي وأكاديمي عراقي متخصص في النحو والبلاغة',
-          uri: 'https://afiqa.net/authority/2031',
-          isni: '0000000123210623',
-          qid: 'Q6823033',
-          occupation: 'الاكاديميون، اللغويون',
-          fieldOfActivity: 'اللغة العربية',
-          birthDate: '1933'
-        },
-        {
-          id: '15',
-          name: 'ابو الطيب المتنبي، احمد بن الحسين بن الحسن، 303-354 هجري',
-          description: 'شاعر عباسي، أحد أعظم شعراء العربية',
-          uri: 'https://afiqa.net/authority/15',
-          isni: '0000000122424312',
-          qid: 'Q284542',
-          lccn: 'PJ7750.M8',
-          occupation: 'الشعراء',
-          fieldOfActivity: 'الشعر العربي',
-          birthDate: '915',
-          deathDate: '965'
-        }
-      ];
-      
-      // Filter based on query (search in name, description, and IDs)
-      const filtered = afiqaAuthors.filter(author => 
-        author.name.toLowerCase().includes(query.toLowerCase()) ||
-        author.description.toLowerCase().includes(query.toLowerCase()) ||
-        author.id.includes(query) ||
-        (author.isni && author.isni.includes(query)) ||
-        (author.occupation && author.occupation.toLowerCase().includes(query.toLowerCase()))
-      );
-      
-      results = filtered.map(author => ({
-        uri: author.uri,
-        label: author.name,
-        description: author.description,
-        type: 'Person',
-        source: 'Afiqa',
-        linkedData: {
-          '@id': author.uri,
-          '@type': 'bf:Person',
-          isni: author.isni,
-          wikidata: author.qid ? `http://www.wikidata.org/entity/${author.qid}` : undefined,
-          lccn: author.lccn ? `http://id.loc.gov/authorities/names/${author.lccn}` : undefined,
-          occupation: author.occupation,
-          fieldOfActivity: author.fieldOfActivity,
-          birthDate: author.birthDate,
-          deathDate: author.deathDate
-        }
-      }));
-    }
-
-    return c.json({ results });
-  } catch (error) {
-    console.error('Authority search error:', error);
-    return c.json({ error: 'Search failed', results: [] }, 500);
   }
 });
 
@@ -3912,70 +4866,6 @@ app.get("/make-server-49c0e13c/moon/triplestore/examples", async (c) => {
 
 // 🕰️ VERSIONING & AUDIT ENDPOINTS
 
-// Get version history (GET /moon/versions/:entityType/:entityId)
-app.get("/make-server-49c0e13c/moon/versions/:entityType/:entityId", async (c) => {
-  try {
-    const entityType = c.req.param('entityType') as 'record' | 'authority';
-    const entityId = c.req.param('entityId');
-
-    const history = await versioning.getVersionHistory(entityId, entityType);
-    return c.json({ history, count: history.length });
-  } catch (error) {
-    console.error('[MOON API] Get version history error:', error);
-    return c.json({ error: 'Failed to get version history' }, 500);
-  }
-});
-
-// Get specific version (GET /moon/versions/:entityType/:entityId/:version)
-app.get("/make-server-49c0e13c/moon/versions/:entityType/:entityId/:version", async (c) => {
-  try {
-    const entityType = c.req.param('entityType') as 'record' | 'authority';
-    const entityId = c.req.param('entityId');
-    const version = parseInt(c.req.param('version'));
-
-    const versionData = await versioning.getVersion(entityId, entityType, version);
-    
-    if (!versionData) {
-      return c.json({ error: 'Version not found' }, 404);
-    }
-
-    return c.json(versionData);
-  } catch (error) {
-    console.error('[MOON API] Get version error:', error);
-    return c.json({ error: 'Failed to get version' }, 500);
-  }
-});
-
-// Rollback to version (POST /moon/versions/:entityType/:entityId/rollback)
-app.post("/make-server-49c0e13c/moon/versions/:entityType/:entityId/rollback", async (c) => {
-  try {
-    const entityType = c.req.param('entityType') as 'record' | 'authority';
-    const entityId = c.req.param('entityId');
-    const { targetVersion, actor, reason } = await c.req.json();
-
-    if (!targetVersion || !actor || !reason) {
-      return c.json({ error: 'targetVersion, actor, and reason are required' }, 400);
-    }
-
-    const result = await versioning.rollbackToVersion(
-      entityId,
-      entityType,
-      targetVersion,
-      actor,
-      reason
-    );
-
-    if (!result) {
-      return c.json({ error: 'Rollback failed' }, 500);
-    }
-
-    return c.json(result);
-  } catch (error) {
-    console.error('[MOON API] Rollback error:', error);
-    return c.json({ error: 'Rollback failed', details: error instanceof Error ? error.message : 'Unknown error' }, 500);
-  }
-});
-
 // Soft delete (POST /moon/:entityType/:entityId/delete)
 app.post("/make-server-49c0e13c/moon/:entityType/:entityId/delete", async (c) => {
   try {
@@ -4139,46 +5029,6 @@ app.post("/make-server-49c0e13c/moon/institutions", async (c) => {
   }
 });
 
-// Get institution (GET /moon/institutions/:id)
-app.get("/make-server-49c0e13c/moon/institutions/:id", async (c) => {
-  try {
-    const id = c.req.param('id');
-    const institution = await multiTenant.getInstitution(id);
-    
-    if (!institution) {
-      return c.json({ error: 'Institution not found' }, 404);
-    }
-
-    return c.json(institution);
-  } catch (error) {
-    console.error('[MOON API] Get institution error:', error);
-    return c.json({ error: 'Failed to get institution' }, 500);
-  }
-});
-
-// List institutions (GET /moon/institutions)
-app.get("/make-server-49c0e13c/moon/institutions", async (c) => {
-  try {
-    const institutions = await multiTenant.listInstitutions();
-    return c.json({ institutions, count: institutions.length });
-  } catch (error) {
-    console.error('[MOON API] List institutions error:', error);
-    return c.json({ error: 'Failed to list institutions' }, 500);
-  }
-});
-
-// Get institution statistics (GET /moon/institutions/:id/stats)
-app.get("/make-server-49c0e13c/moon/institutions/:id/stats", async (c) => {
-  try {
-    const id = c.req.param('id');
-    const stats = await multiTenant.getInstitutionStats(id);
-    return c.json(stats);
-  } catch (error) {
-    console.error('[MOON API] Get institution stats error:', error);
-    return c.json({ error: 'Failed to get institution stats' }, 500);
-  }
-});
-
 // Create user (POST /moon/users)
 app.post("/make-server-49c0e13c/moon/users", async (c) => {
   try {
@@ -4195,89 +5045,7 @@ app.post("/make-server-49c0e13c/moon/users", async (c) => {
   }
 });
 
-// Get user (GET /moon/users/:id)
-app.get("/make-server-49c0e13c/moon/users/:id", async (c) => {
-  try {
-    const id = c.req.param('id');
-    const user = await multiTenant.getUser(id);
-    
-    if (!user) {
-      return c.json({ error: 'User not found' }, 404);
-    }
-
-    return c.json(user);
-  } catch (error) {
-    console.error('[MOON API] Get user error:', error);
-    return c.json({ error: 'Failed to get user' }, 500);
-  }
-});
-
 // 🔐 JWT AUTHENTICATION ENDPOINTS
-
-// Token refresh (POST /auth/refresh)
-app.post("/make-server-49c0e13c/auth/refresh", async (c) => {
-  try {
-    const { refresh_token } = await c.req.json();
-    
-    if (!refresh_token) {
-      return c.json({ error: 'refresh_token required' }, 400);
-    }
-
-    const result = await jwtAuth.refreshToken(refresh_token);
-    
-    if (!result.success) {
-      return c.json({ error: result.error }, 401);
-    }
-
-    return c.json({
-      access_token: result.accessToken,
-      expires_at: result.expiresAt
-    });
-  } catch (error) {
-    console.error('[AUTH] Token refresh error:', error);
-    return c.json({ error: 'Token refresh failed' }, 500);
-  }
-});
-
-// OAuth initiation (GET /auth/oauth/:provider)
-app.get("/make-server-49c0e13c/auth/oauth/:provider", async (c) => {
-  try {
-    const provider = c.req.param('provider') as 'google' | 'github' | 'azure';
-    
-    if (!['google', 'github', 'azure'].includes(provider)) {
-      return c.json({ error: 'Invalid provider. Supported: google, github, azure' }, 400);
-    }
-
-    const result = await jwtAuth.initiateOAuth(provider);
-    
-    if (!result.success) {
-      return c.json({ error: result.error }, 500);
-    }
-
-    // Redirect to OAuth provider
-    return c.redirect(result.url!);
-  } catch (error) {
-    console.error('[AUTH] OAuth initiation error:', error);
-    return c.json({ error: 'OAuth initiation failed' }, 500);
-  }
-});
-
-// Token inspection (POST /auth/inspect)
-app.post("/make-server-49c0e13c/auth/inspect", async (c) => {
-  try {
-    const { token } = await c.req.json();
-    
-    if (!token) {
-      return c.json({ error: 'token required' }, 400);
-    }
-
-    const result = jwtAuth.inspectToken(token);
-    return c.json(result);
-  } catch (error) {
-    console.error('[AUTH] Token inspection error:', error);
-    return c.json({ error: 'Token inspection failed' }, 500);
-  }
-});
 
 // 📊 OBSERVABILITY & MONITORING ENDPOINTS
 
@@ -4504,6 +5272,13 @@ app.delete("/make-server-49c0e13c/test/cleanup",
 // ═══════════════════════════════════════════════════════════
 app.route('/make-server-49c0e13c', recordRoutes);
 app.route('/make-server-49c0e13c', accountRoutes);
+app.route('/make-server-49c0e13c', circulationRoutes);
+app.route('/make-server-49c0e13c', acquisitionsRoutes);
+app.route('/make-server-49c0e13c', listsRoutes);
+app.route('/make-server-49c0e13c', lcWorksRoutes);
+app.route('/make-server-49c0e13c', readerRoutes);
+app.route('/make-server-49c0e13c', oneAccountRoutes);
+app.route('/make-server-49c0e13c', manuscriptsRoutes);
 
 // ═══════════════════════════════════════════════════════════
 // 🌐 OPEN LINKED DATA — Content Negotiation & Public Endpoints
@@ -4862,52 +5637,6 @@ app.post("/make-server-49c0e13c/ai/audit/:id/approve", async (c) => {
 // ⭐ FAVORITE TOOLS PERSISTENCE
 // ═══════════════════════════════════════════════════════════
 
-// 📥 Get User Favorites
-app.get("/make-server-49c0e13c/favorites", async (c) => {
-  try {
-    // Get session ID from query or use default
-    const sessionId = c.req.query('sessionId') || 'default-user';
-    const key = `user:favorites:${sessionId}`;
-    
-    const favorites = await kv.get(key);
-    console.log(`[FAVORITES] Loaded favorites for ${sessionId}:`, favorites);
-    
-    return c.json({ 
-      favorites: favorites || [], 
-      sessionId 
-    });
-  } catch (error: any) {
-    console.error("[FAVORITES] Load error:", error.message);
-    return c.json({ error: `Failed to load favorites: ${error.message}` }, 500);
-  }
-});
-
-// 💾 Save User Favorites
-app.post("/make-server-49c0e13c/favorites", async (c) => {
-  try {
-    const { sessionId, favorites } = await c.req.json();
-    
-    if (!favorites || !Array.isArray(favorites)) {
-      return c.json({ error: 'Favorites array required' }, 400);
-    }
-    
-    const userId = sessionId || 'default-user';
-    const key = `user:favorites:${userId}`;
-    
-    await kv.set(key, favorites);
-    console.log(`[FAVORITES] Saved ${favorites.length} favorites for ${userId}`);
-    
-    return c.json({ 
-      success: true, 
-      sessionId: userId,
-      count: favorites.length 
-    });
-  } catch (error: any) {
-    console.error("[FAVORITES] Save error:", error.message);
-    return c.json({ error: `Failed to save favorites: ${error.message}` }, 500);
-  }
-});
-
 // ═══════════════════════════════════════════════════════════
 // MULTI-AI ROUTING ENGINE (MOON DIJLA)
 // ═══════════════════════════════════════════════════════════
@@ -5197,6 +5926,34 @@ app.post("/make-server-49c0e13c/ai-router/reset-circuit/:provider", (c) => {
 // ===== FIELD TEMPLATE PERSISTENCE =====
 
 // GET all saved field templates
+// Work groups (Phase 13 S11): cataloguers' "same Work" / "not the same" decisions, read by the OPAC (public)
+// and the review queue; anyone signed in may decide, and each decision records who and when.
+app.get("/make-server-49c0e13c/work-clusters/decisions", async (c) => {
+  try {
+    const decisions = parseDecisions(await kv.get(DECISIONS_KEY).catch(() => null));
+    return c.json({ decisions }, 200, { "Cache-Control": "public, max-age=60" });
+  } catch (error) {
+    console.log("Error reading work decisions:", error);
+    return c.json({ decisions: [] });
+  }
+});
+
+app.post("/make-server-49c0e13c/work-clusters/decisions", async (c) => {
+  try {
+    const session = await getSession(c);
+    if (!session) return c.json({ success: false, error: "Sign in to decide on Work groups" }, 401);
+    const body = await c.req.json().catch(() => ({}));
+    const stored = parseDecisions(await kv.get(DECISIONS_KEY).catch(() => null));
+    const result = applyDecision(stored, body, session.username, new Date().toISOString());
+    if (result.error) return c.json({ success: false, error: result.error }, 400);
+    await kv.set(DECISIONS_KEY, JSON.stringify(result.list));
+    return c.json({ success: true, decisions: result.list });
+  } catch (error) {
+    console.log("Error saving a work decision:", error);
+    return c.json({ success: false, error: String(error) }, 500);
+  }
+});
+
 app.get("/make-server-49c0e13c/field-templates", async (c) => {
   try {
     const data = await kv.get("field-templates-all");
@@ -5208,18 +5965,32 @@ app.get("/make-server-49c0e13c/field-templates", async (c) => {
   }
 });
 
-// PUT save/overwrite all field templates
+// PUT the editor's list of field templates. Each template has an owner and a version (Phase 13 S18): only
+// the owner or the Super Admin changes or removes it, a save from an older copy is refused for that template,
+// and a template the saver did not know (added by someone meanwhile) is never removed. `known`: the ids the
+// saver's copy had. Earlier versions go to field-templates-history:<id> (the last 20).
 app.put("/make-server-49c0e13c/field-templates", async (c) => {
   try {
-    if (!(await getSession(c))) {
+    const session = await getSession(c);
+    if (!session) {
       return c.json({ success: false, error: "Sign in to change field templates" }, 401);
     }
-    const { templates } = await c.req.json();
-    if (!Array.isArray(templates)) {
-      return c.json({ success: false, error: "templates must be an array" }, 400);
+    const { templates, known } = await c.req.json();
+    if (!Array.isArray(templates) || templates.length > 500 || JSON.stringify(templates).length > 1_000_000) {
+      return c.json({ success: false, error: "templates must be an array (up to 500)" }, 400);
     }
-    await kv.set("field-templates-all", JSON.stringify(templates));
-    return c.json({ success: true, count: templates.length });
+    const data = await kv.get("field-templates-all");
+    const stored: Template[] = data ? (typeof data === "string" ? JSON.parse(data) : data) : [];
+    const result = applyTemplateSave(stored, templates, Array.isArray(known) ? known.map(String) : undefined,
+      { username: session.username, admin: !!(await isAdminSession(c)) }, new Date().toISOString());
+    await kv.set("field-templates-all", JSON.stringify(result.templates));
+    for (const old of result.previous) {
+      const key = `field-templates-history:${old.id}`;
+      const h = await kv.get(key);
+      const list = h ? (typeof h === "string" ? JSON.parse(h) : h) : [];
+      await kv.set(key, JSON.stringify([old, ...list].slice(0, 20)));
+    }
+    return c.json({ success: true, count: result.templates.length, templates: result.templates, refused: result.refused });
   } catch (error) {
     console.log("Error saving field templates:", error);
     return c.json({ success: false, error: String(error) }, 500);
@@ -5235,12 +6006,29 @@ app.delete("/make-server-49c0e13c/field-templates/:id", async (c) => {
     const id = c.req.param("id");
     const data = await kv.get("field-templates-all");
     const templates = data ? (typeof data === "string" ? JSON.parse(data) : data) : [];
+    const target = templates.find((t: any) => t.id === id);
+    const session = await getSession(c);
+    if (target?.owner && target.owner !== session!.username && !(await isAdminSession(c))) {
+      return c.json({ success: false, error: `Only ${target.owner} (its owner) or the Super Admin can remove this template` }, 403);
+    }
     const updated = templates.filter((t: any) => t.id !== id);
     await kv.set("field-templates-all", JSON.stringify(updated));
     return c.json({ success: true, remaining: updated.length });
   } catch (error) {
     console.log("Error deleting field template:", error);
     return c.json({ success: false, error: String(error) }, 500);
+  }
+});
+
+// The earlier versions of a field template, newest first.
+app.get("/make-server-49c0e13c/field-templates/:id/history", async (c) => {
+  try {
+    if (!(await getSession(c))) return c.json({ error: "Sign in" }, 401);
+    const h = await kv.get(`field-templates-history:${c.req.param("id")}`);
+    return c.json({ history: h ? (typeof h === "string" ? JSON.parse(h) : h) : [] });
+  } catch (error) {
+    console.log("Error loading template history:", error);
+    return c.json({ error: "Failed to load the history" }, 500);
   }
 });
 

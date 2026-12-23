@@ -43,6 +43,17 @@ jobs:
       - name: Type check
         run: npm run typecheck
 
+      # The server (Deno) is checked too: it may have its old errors, but not one more than the baseline.
+      - name: Type check the server
+        run: npm run typecheck:server
+
+      # The catalogue search test (src/opac/searchBenchmark.ts): 200 questions against the live catalogue, with the
+      # results page's own search. Published as /search-test.json and on the scorecard; a measure, never a gate.
+      - name: Search test
+        continue-on-error: true
+        timeout-minutes: 5
+        run: npx tsx scripts/search-benchmark.mts public/search-test.json
+
       - name: Build
         run: |
           set -o pipefail
@@ -96,6 +107,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      MOON_JOB_TOKEN: ${{ secrets.MOON_JOB_TOKEN }}
       SUPABASE_PROJECT_ID: gfbagczwhvxxstbfrfhu
     steps:
       - name: Checkout
@@ -106,7 +118,9 @@ jobs:
         if: env.SUPABASE_ACCESS_TOKEN != ''
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # Pinned: "latest" asks GitHub which release is newest, and that call can hit a rate limit (it
+          # stopped the deploy of #173 once). Raise the number on purpose when a newer CLI is needed.
+          version: 3.2.0
 
       - name: Deploy make-server-49c0e13c
         if: env.SUPABASE_ACCESS_TOKEN != ''
@@ -116,6 +130,12 @@ jobs:
           # The CLI expects an index.ts entrypoint; the server's is index.tsx.
           echo 'import "./index.tsx";' > supabase/functions/make-server-49c0e13c/index.ts
           supabase functions deploy make-server-49c0e13c --project-ref "$SUPABASE_PROJECT_ID" --use-api --yes
+
+      # The nightly jobs (link-records.yml) sign their calls with MOON_JOB_TOKEN; the function checks it against
+      # the same value. Set from the repository secret when there is one (never printed).
+      - name: Hand the job token to the function
+        if: env.SUPABASE_ACCESS_TOKEN != '' && env.MOON_JOB_TOKEN != ''
+        run: supabase secrets set "MOON_JOB_TOKEN=$MOON_JOB_TOKEN" --project-ref "$SUPABASE_PROJECT_ID" --yes
 
       - name: Skipped (no SUPABASE_ACCESS_TOKEN secret)
         if: env.SUPABASE_ACCESS_TOKEN == ''

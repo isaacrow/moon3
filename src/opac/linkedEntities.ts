@@ -7,7 +7,9 @@
  * No React and no network here, so the logic is tested on saved data.
  */
 import { normalizeArabic } from '../services/wolfMoonOpacService';
+import { workUri } from './schemaOrg';
 import type { OpacWorkEntity, OpacBibframeRelation } from '../services/wolfMoonOpacService';
+import { clusterPipeline, type WorkDecision } from '../services/workClustering';
 
 /** The city part of a publication place, without ISBD punctuation or the country. */
 export function placeName(raw: string | undefined): string {
@@ -58,6 +60,8 @@ export interface InfoCard {
   born?: string;
   died?: string;
   coordinates?: { lat: number; lon: number };
+  /** The same person in other authority files, as Wikidata records them (VIAF P214, LC P244, ISNI P213). */
+  sameAs?: string[];
 }
 
 export const wikidataApiUrl = (qid: string) =>
@@ -89,6 +93,12 @@ export function parseInfoCard(json: any, qid: string, lang: 'ar' | 'en', kind?: 
   const pick = (m: any) => m?.[lang]?.value || m?.[lang === 'ar' ? 'en' : 'ar']?.value;
   const file = claim(e, 'P18');
   const coords = claim(e, 'P625');
+  const viaf = claim(e, 'P214'), lc = claim(e, 'P244'), isni = claim(e, 'P213');
+  const sameAs = [
+    typeof viaf === 'string' && /^\d+$/.test(viaf) ? `https://viaf.org/viaf/${viaf}` : '',
+    typeof lc === 'string' && /^n[a-z]?\d+$/.test(lc) ? `http://id.loc.gov/authorities/names/${lc}` : '',
+    typeof isni === 'string' && /^[\d ]{15,19}[\dX]$/.test(isni) ? `https://isni.org/isni/${isni.replace(/ /g, '')}` : '',
+  ].filter(Boolean);
   return {
     qid,
     url: `https://www.wikidata.org/wiki/${qid}`,
@@ -98,73 +108,20 @@ export function parseInfoCard(json: any, qid: string, lang: 'ar' | 'en', kind?: 
     ...(year(claim(e, 'P569')) ? { born: year(claim(e, 'P569')) } : {}),
     ...(year(claim(e, 'P570')) ? { died: year(claim(e, 'P570')) } : {}),
     ...(coords && typeof coords.latitude === 'number' ? { coordinates: { lat: coords.latitude, lon: coords.longitude } } : {}),
+    ...(sameAs.length ? { sameAs } : {}),
   };
 }
 
-/** Title or name folded for matching: Arabic normalized, no diacritics, punctuation or subtitle. */
-function fold(s: string | undefined): string {
-  return normalizeArabic(String(s || ''))
-    .normalize('NFD').replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .split(/\s[:;=/]\s|\s?:\s/)[0]
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .replace(/^(the|a|an|al) /, '')
-    .trim();
-}
-
-/** A creator's name folded, without titles such as "د." or "Dr." that some records carry and others not. */
-const foldName = (s: string | undefined) =>
-  fold(String(s || '').replace(/^\s*(د\.|الدكتور|الشيخ|السيد|dr\.?|prof\.?)\s*/i, ''));
-
-export interface WorkCluster { key: string; lead: OpacWorkEntity; members: OpacWorkEntity[] }
+export interface WorkCluster { key: string; lead: OpacWorkEntity; members: OpacWorkEntity[]; confidence?: number; evidence?: string[] }
 
 /**
- * Libris-style Work-first results: records that describe the same Work — the same hub (bf:Hub), a
- * translation or other BIBFRAME link between them, or the same title by the same creator — become one
- * result. The order is kept: a cluster sits where its best-placed record was, and that record leads it.
- * Records with no creator join only through a hub or a link, never on a title alone.
+ * Libris-style Work-first results: records that describe the same Work become one result, by Moon's
+ * Work clustering (src/services/workClustering.ts, Phase 13 S11): a shared hub, a translation link, or the
+ * same title (Arabic-aware) by the same creator. Manuscripts and generic serial titles are never joined alone,
+ * nor records with no creator on a title alone; a cataloguer's decisions win. Order is kept.
  */
-export function clusterWorks(works: OpacWorkEntity[]): WorkCluster[] {
-  const parent = new Map<string, string>();
-  const findRoot = (id: string): string => {
-    let r = id;
-    while (parent.get(r) !== r) r = parent.get(r)!;
-    parent.set(id, r);
-    return r;
-  };
-  const join = (a: string, b: string) => {
-    const ra = findRoot(a), rb = findRoot(b);
-    if (ra !== rb) parent.set(rb, ra);
-  };
-  works.forEach(w => parent.set(w.id, w.id));
-
-  const firstWith = new Map<string, string>();
-  const byKey = (key: string, id: string) => {
-    if (firstWith.has(key)) join(firstWith.get(key)!, id);
-    else firstWith.set(key, id);
-  };
-  for (const w of works) {
-    if (w.expressionOfHub?.uri) byKey(`hub:${w.expressionOfHub.uri}`, w.id);
-    const who = foldName(w.primaryCreator?.nameArabic || w.primaryCreator?.name);
-    const title = fold(w.title);
-    if (who && title) byKey(`tc:${title}|${who}`, w.id);
-    // English name of the same creator, so "Al-Wardi" and "الوردي" records of one title meet too.
-    const whoEn = foldName(w.primaryCreator?.nameEnglish);
-    if (whoEn && title) byKey(`tc:${title}|${whoEn}`, w.id);
-  }
-  for (const w of works) {
-    for (const r of relationsOf(w, works).outgoing) {
-      if (r.workId && /translation|expressionOf|hasExpression|originalVersion/i.test(r.predicate)) join(w.id, r.workId);
-    }
-  }
-
-  const clusters = new Map<string, WorkCluster>();
-  for (const w of works) {
-    const root = findRoot(w.id);
-    if (!clusters.has(root)) clusters.set(root, { key: root, lead: w, members: [] });
-    clusters.get(root)!.members.push(w);
-  }
-  return [...clusters.values()];
+export function clusterWorks(works: OpacWorkEntity[], decisions: WorkDecision[] = []): WorkCluster[] {
+  return clusterPipeline(works, decisions).groups;
 }
 
 export interface ResolvedRelation extends OpacBibframeRelation { workId?: string }
@@ -174,7 +131,9 @@ export interface ResolvedRelation extends OpacBibframeRelation { workId?: string
  * (by URI, else by exact title), plus the reverse: other Works that point at this one.
  */
 export function relationsOf(work: OpacWorkEntity, all: OpacWorkEntity[]): { outgoing: ResolvedRelation[]; incoming: { work: OpacWorkEntity; relation: OpacBibframeRelation }[] } {
-  const uris = (w: OpacWorkEntity) => [w.uri, w.canonicalMoonUri].filter(Boolean);
+  // A work's addresses: the catalogue's own, and its BIBFRAME Work address (mooon.site/resource/work/…), which is
+  // what a link from another record names.
+  const uris = (w: OpacWorkEntity) => [w.uri, w.canonicalMoonUri, w.document ? workUri(w) : undefined].filter(Boolean);
   const title = (s: string | undefined) => normalizeArabic(String(s || '')).toLowerCase().trim();
   const find = (r: OpacBibframeRelation) =>
     (r.targetUri && all.find(w => uris(w).includes(r.targetUri!))) || all.find(w => title(w.title) && title(w.title) === title(r.targetTitle));

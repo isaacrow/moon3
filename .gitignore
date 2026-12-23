@@ -44,3 +44,10 @@ temp/
 
 # Record backups and copy reports from scripts/copy-kv-records.mjs
 backups/
+
+# Cloudflare Worker local dev (wrangler dev)
+.wrangler/
+.dev.vars
+
+# Made by the deploy (scripts/search-benchmark.mts)
+public/search-test.json

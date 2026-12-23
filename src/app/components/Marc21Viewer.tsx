@@ -15,12 +15,12 @@ import { toast } from "sonner";
 import {
   Database, Copy, Download, Search, ChevronDown, ChevronRight,
   BookOpen, Hash, User, Tag, Globe, FileText, Layers, 
-  Maximize2, Minimize2, BarChart3, Zap, List, LayoutGrid, AlignLeft, Send
+  Maximize2, Minimize2, BarChart3, Zap, List, LayoutGrid, AlignLeft
 } from "lucide-react";
-import { FolioSendDialog } from "./FolioSendDialog";
 import { generateMARC } from "../services/marcGenerator";
 import { bibframeToMarc } from "../../services/marc/bibframeToMarc";
 import { toIso2709, toMarcXml, toMrk } from "../../services/marc/marcRecord";
+import { usePreferredNames } from "../utils/preferredNames";
 
 // ===== MARC Field Category Definitions =====
 
@@ -135,7 +135,6 @@ export function Marc21Viewer({ workData, instanceData, theme: BM, isLegacy, w3cJ
   const isRtl = i18n.language === "ar";
 
   const [viewMode, setViewMode] = useState<ViewMode>("tagged");
-  const [folioOpen, setFolioOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set(MARC_CATEGORIES.map(c => c.id)));
   const [showFieldLabels, setShowFieldLabels] = useState(true);
@@ -143,7 +142,9 @@ export function Marc21Viewer({ workData, instanceData, theme: BM, isLegacy, w3cJ
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   // ===== The MARC record: from the validated BIBFRAME graph when the editor has built it =====
-  const marcRecord = useMemo(() => (w3cJsonLd?.["@graph"] ? bibframeToMarc(w3cJsonLd, { recordId }) : null), [w3cJsonLd, recordId]);
+  // Linked people named by the forms a cataloguer preferred for the book's script (S10).
+  const named = usePreferredNames(w3cJsonLd);
+  const marcRecord = useMemo(() => (named?.["@graph"] ? bibframeToMarc(named as any, { recordId }) : null), [named, recordId]);
   const marcText = useMemo(
     () => (marcRecord ? toMrk(marcRecord) : generateMARC(workData || {}, instanceData || {})),
     [marcRecord, workData, instanceData],
@@ -339,18 +340,6 @@ export function Marc21Viewer({ workData, instanceData, theme: BM, isLegacy, w3cJ
               style={{ background: "rgba(59,130,246,0.12)", border: `1px solid ${BM.accentBorder}`, color: BM.accentDim }}>
               <Download className="h-3.5 w-3.5" /> .mrk
             </button>
-            {recordId && (
-              <button onClick={() => setFolioOpen(true)}
-                title={isRtl ? "أرسل التسجيلة المنشورة إلى FOLIO" : "Send the published record to FOLIO"}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-all hover:shadow-md"
-                style={{ background: "rgba(16,185,129,0.12)", border: "1px solid rgba(16,185,129,0.3)", color: BM.success }}>
-                <Send className="h-3.5 w-3.5" /> FOLIO
-              </button>
-            )}
-            {folioOpen && recordId && (
-              <FolioSendDialog recordId={recordId} rtl={isRtl} onClose={() => setFolioOpen(false)}
-                onDownloadMarc={marcRecord ? () => downloadFile(toIso2709(marcRecord), `${fileBase}-folio.mrc`, "application/marc") : undefined} />
-            )}
             <button onClick={() => setIsFullscreen(!isFullscreen)}
               className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-[11px] font-bold transition-all hover:shadow-md"
               style={{ background: "rgba(59,130,246,0.12)", border: `1px solid ${BM.accentBorder}`, color: BM.accentDim }}>

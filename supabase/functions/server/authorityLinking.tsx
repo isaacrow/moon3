@@ -10,8 +10,13 @@
  * without a database.
  */
 
-export type LinkKind = "agent" | "place" | "topic";
-export interface LinkTarget { node: any; kind: LinkKind; label: string; variants: string[]; where: string }
+export type LinkKind = "agent" | "place" | "topic" | "hub";
+/** A name, subject or hub to link. sameAs: the outside links the record already gives it (Wikidata, VIAF,
+ *  LC …), which its Moon entity keeps; data: what the entity should know (an agent's type, a hub's title). */
+export interface LinkTarget {
+  node: any; kind: LinkKind; label: string; variants: string[]; where: string;
+  sameAs: string[]; data: Record<string, unknown>;
+}
 
 const PLACEHOLDER = /^https?:\/\/(moonlib\.org\/authority\/|(www\.)?example\.(org|com)\/)/;
 const AGENT_TYPES = /(Person|Organization|Family|Meeting|Jurisdiction|Agent)$/;
@@ -35,6 +40,43 @@ function labelsOf(v: any): string[] {
 }
 
 /** Has a real address (LC, VIAF, Wikidata, a vocabulary, or Moon's own authority file). */
+/** owl:sameAs (and MADS's exact external authority) links on a node. */
+function sameAsOf(node: any): string[] {
+  const out: string[] = [];
+  for (const key of ["owl:sameAs", "sameAs", "madsrdf:hasExactExternalAuthority"]) {
+    for (const x of all(node?.[key])) {
+      const u = typeof x === "string" ? x : x?.["@id"];
+      if (typeof u === "string" && /^https?:\/\/\S+$/.test(u) && !PLACEHOLDER.test(u)) out.push(u);
+    }
+  }
+  return [...new Set(out)];
+}
+
+/** What an entity for this node should know: an agent's LC type and dates, a hub's title and creator. */
+function dataOf(node: any, kind: LinkKind, where: string): Record<string, unknown> {
+  const data: Record<string, unknown> = {};
+  if (kind === "agent") {
+    const t = typesOf(node).join(" ");
+    data.agentType = /Organization|Corporate/.test(t) ? "organization" : /Family/.test(t) ? "family"
+      : /Meeting|Conference/.test(t) ? "meeting" : /Jurisdiction/.test(t) ? "jurisdiction"
+      : /Person/.test(t) ? "person" : where === "publisher" ? "organization" : "person";
+    for (const [from, to] of [["madsrdf:birthDate", "birthDate"], ["madsrdf:deathDate", "deathDate"]]) {
+      const v = labelsOf(node?.[from])[0];
+      if (v) data[to] = v;
+    }
+  }
+  if (kind === "hub") {
+    const title = all(get(node, "title")).map((t) => (typeof t === "string" ? t : labelsOf(get(t, "mainTitle"))[0])).find(Boolean);
+    if (title) data.title = title;
+    for (const c of all(get(node, "contribution"))) {
+      const agent = get(c, "agent");
+      const name = labelsOf(agent)[0];
+      if (name) { data.creator = name; if (typeof agent?.["@id"] === "string") data.creatorUri = agent["@id"]; break; }
+    }
+  }
+  return data;
+}
+
 function isLinked(node: any): boolean {
   const id = typeof node?.["@id"] === "string" ? node["@id"] : typeof node?.uri === "string" ? node.uri : "";
   return /^https?:\/\//.test(id.trim()) && !PLACEHOLDER.test(id.trim());
@@ -62,17 +104,21 @@ export function findUnlinked(document: any): LinkTarget[] {
       all(parent[key]).forEach((_v, i) => {
         const node = nodeAt(parent, key, list ? i : null);
         if (isLinked(node)) return;
-        const labels = labelsOf(node);
+        const kind = kindOf(node);
+        // A hub's name is its authorized access point (bflc:aap), as LC and Moon's MARC import write it.
+        const labels = kind === 'hub' && labelsOf(node['bflc:aap'] ?? node.aap).length ? labelsOf(node['bflc:aap'] ?? node.aap) : labelsOf(node);
         if (!labels.length) return;
         // Arabic script first as the heading, the other spellings as variants.
         const label = labels.find((l) => ARABIC.test(l)) || labels[0];
-        targets.push({ node, kind: kindOf(node), label, variants: labels.filter((l) => l !== label), where });
+        targets.push({ node, kind, label, variants: labels.filter((l) => l !== label), where, sameAs: sameAsOf(node), data: dataOf(node, kind, where) });
       });
       return; // the bf: key wins over a bare copy of the same property
     }
   };
   for (const work of graph.filter((n) => isA(n, "Work"))) {
     for (const c of all(get(work, "contribution"))) if (c && typeof c === "object") consider(c, "agent", () => "agent", "contributor");
+    // The work it expresses (a Hub, LC's "work group"): one Moon hub per access point, shared by every edition.
+    consider(work, "expressionOf", () => "hub", "work group");
     consider(work, "subject", (n) => (isA(n, "Place") || isA(n, "GeographicCoverage") ? "place" : typesOf(n).some((t) => AGENT_TYPES.test(t)) ? "agent" : "topic"), "subject");
   }
   for (const instance of graph.filter((n) => isA(n, "Instance"))) {
@@ -90,7 +136,7 @@ export function findUnlinked(document: any): LinkTarget[] {
 // and subjects reach an international authority (LC, VIAF, Wikidata, FAST, ISNI, ORCID), how many only
 // Moon's own entry, and which ones to link next.
 
-const MOON_AUTHORITY = /^https?:\/\/mooon\.site\/resource\/(agent|place|topic|hub)\/([^/?#.]+)$/;
+const MOON_AUTHORITY = /^https?:\/\/mooon\.site\/resource\/(agent|place|topic|hub|genre|period)\/([^/?#.]+)$/;
 
 export interface Heading { kind: LinkKind; label: string; uri: string | null; where: string }
 
@@ -166,10 +212,79 @@ export function authorityReport(records: { id: string; title: string; document: 
   return { headings: list.length, counts, rows: list };
 }
 
+// ---------------------------------------------------------------------------
+// Headings already linked outside (Phase 10, step 4). A name or subject picked from LC, VIAF or Wikidata keeps
+// that address in the record, as LC's own records do (MARC export writes it as $0/$1). Moon's entity store
+// still gets an entity for it, linked to that address, so the person, place or subject exists in Moon too:
+// with its uses counted, its OPAC page, and one entity however many records and spellings point to it.
+
+/** The outside authority files Moon's entities link to (the same list the server accepts as sameAs). */
+const OUTSIDE_AUTHORITY = /^https?:\/\/(id\.loc\.gov\/(authorities|rwo)\/|viaf\.org\/viaf\/|(www\.)?wikidata\.org\/(wiki|entity)\/Q\d+$|id\.worldcat\.org\/fast\/|isni\.org\/isni\/|orcid\.org\/)/;
+
+/** Names, subjects, publishers and places whose address is an LC, VIAF, Wikidata, FAST, ISNI or ORCID link. */
+export function findOutsideLinked(document: any): LinkTarget[] {
+  const graph: any[] = Array.isArray(document?.["@graph"]) ? document["@graph"] : [];
+  const targets: LinkTarget[] = [];
+  const visit = (parent: any, prop: string, kindOf: (n: any) => LinkKind, where: string) => {
+    for (const key of [`bf:${prop}`, prop]) {
+      if (parent?.[key] === undefined) continue;
+      for (const node of all(parent[key])) {
+        if (!node || typeof node !== "object") continue;
+        const id = String(node["@id"] ?? node.uri ?? "").trim();
+        if (!OUTSIDE_AUTHORITY.test(id)) continue;
+        const labels = labelsOf(node);
+        if (!labels.length) continue;
+        const kind = kindOf(node);
+        const label = labels.find((l) => ARABIC.test(l)) || labels[0];
+        const sameAs = [...new Set([id, ...sameAsOf(node)])].filter((u) => OUTSIDE_AUTHORITY.test(u));
+        targets.push({ node, kind, label, variants: labels.filter((l) => l !== label), where, sameAs, data: dataOf(node, kind, where) });
+      }
+      return; // the bf: key wins over a bare copy of the same property
+    }
+  };
+  for (const work of graph.filter((n) => isA(n, "Work"))) {
+    for (const c of all(get(work, "contribution"))) if (c && typeof c === "object") visit(c, "agent", () => "agent", "contributor");
+    visit(work, "subject", (n) => (isA(n, "Place") || isA(n, "GeographicCoverage") ? "place" : typesOf(n).some((t) => AGENT_TYPES.test(t)) ? "agent" : "topic"), "subject");
+  }
+  for (const instance of graph.filter((n) => isA(n, "Instance"))) {
+    for (const p of all(get(instance, "provisionActivity"))) {
+      if (!p || typeof p !== "object") continue;
+      visit(p, "agent", () => "agent", "publisher");
+      visit(p, "place", () => "place", "place of publication");
+    }
+  }
+  return targets;
+}
+
+/**
+ * Makes sure every outside-linked heading has its Moon entity (found by that link, else by name, else made).
+ * The record is not changed. Returns how many headings were looked up; never throws.
+ */
+export async function mirrorOutsideLinked(
+  document: any,
+  add: (input: { kind: LinkKind; label: string; variants: string[]; sameAs: string[]; data: Record<string, unknown> }) => Promise<unknown>,
+  max = 40,
+): Promise<number> {
+  const seen = new Set<string>();
+  let n = 0;
+  for (const t of findOutsideLinked(document).slice(0, max)) {
+    const key = `${t.kind}|${t.sameAs[0]}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    try {
+      await add({ kind: t.kind, label: t.label, variants: t.variants, sameAs: t.sameAs, data: t.data });
+      n++;
+    } catch {
+      // One heading that cannot be stored never stops the save.
+    }
+  }
+  return n;
+}
+
 /** Links every unlinked name and subject; returns how many were linked. Never throws. */
 export async function linkAuthorities(
   document: any,
-  add: (input: { kind: LinkKind; label: string; variants: string[] }) => Promise<{ authority: { id: string; kind: string } }>,
+  add: (input: { kind: LinkKind; label: string; variants: string[]; sameAs: string[]; data: Record<string, unknown> }) => Promise<{ authority: { id: string; kind: string } }>,
   uriOf: (authority: { id: string; kind: string }) => string,
   max = 60,
 ): Promise<number> {
@@ -179,7 +294,7 @@ export async function linkAuthorities(
   for (const t of findUnlinked(document).slice(0, max)) {
     const key = `${t.kind}|${t.label}`;
     if (!seen.has(key)) {
-      seen.set(key, add({ kind: t.kind, label: t.label, variants: t.variants }).then((r) => uriOf(r.authority)).catch(() => null));
+      seen.set(key, add({ kind: t.kind, label: t.label, variants: t.variants, sameAs: t.sameAs, data: t.data }).then((r) => uriOf(r.authority)).catch(() => null));
     }
     const uri = await seen.get(key)!;
     if (!uri) continue;

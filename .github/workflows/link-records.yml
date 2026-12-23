@@ -1,0 +1,61 @@
+# Nightly: links every record's names, subjects, places and publishers to Moon's entities, the way each save
+# does (Phase 12, step 2), so records published before linking existed, or imported in bulk, never stay
+# unlinked. Runs before the nightly data dump. Uses the MOON_JOB_TOKEN secret (the same value as the edge
+# function's MOON_JOB_TOKEN secret, 32 characters or more); without it the job does nothing.
+name: Nightly entity linking
+
+on:
+  schedule:
+    - cron: '0 0 * * *' # 00:00 UTC, before the 00:30 data dump
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: link-records
+  cancel-in-progress: false
+
+jobs:
+  link:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Link every record
+        env:
+          MOON_JOB_TOKEN: ${{ secrets.MOON_JOB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MOON_JOB_TOKEN}" ]; then
+            echo "::notice::MOON_JOB_TOKEN is not set; nightly linking is off. The Super Admin can link from the dashboard."
+            exit 0
+          fi
+          project=$(grep -o 'projectId = "[^"]*"' utils/supabase/info.tsx | cut -d'"' -f2)
+          key=$(grep -o 'publicAnonKey = "[^"]*"' utils/supabase/info.tsx | cut -d'"' -f2)
+          api="https://${project}.supabase.co/functions/v1/make-server-49c0e13c/jobs/link-records"
+          offset=0; changed=0; linked=0
+          while [ -n "${offset}" ] && [ "${offset}" != "null" ]; do
+            out=$(curl -fsS --retry 2 --max-time 240 -X POST "${api}?offset=${offset}&limit=25" \
+              -H "Authorization: Bearer ${key}" -H "X-Moon-Job-Token: ${MOON_JOB_TOKEN}" -H 'Content-Type: application/json' -d '{}')
+            changed=$((changed + $(echo "$out" | jq '.changed'))); linked=$((linked + $(echo "$out" | jq '.linked')))
+            offset=$(echo "$out" | jq -r '.next')
+            echo "batch done: $(echo "$out" | jq -c '{processed, changed, linked, failed}')"
+          done
+          # Then the LC/Wikidata label cache (Phase 13 S19): what changed at LC and Wikidata since last night.
+          labels=$(curl -fsS --retry 2 --max-time 280 -X POST "https://${project}.supabase.co/functions/v1/make-server-49c0e13c/jobs/label-cache" \
+            -H "Authorization: Bearer ${key}" -H "X-Moon-Job-Token: ${MOON_JOB_TOKEN}" -H 'Content-Type: application/json' -d '{}') || labels='{"error":"failed"}'
+          echo "label cache: $(echo "$labels" | jq -c .)"
+          echo "### Entity linking: ${linked} headings linked in ${changed} records" >> "$GITHUB_STEP_SUMMARY"
+          # Then the quality checker (plan step D3): flags suspect links and likely duplicates; it changes nothing.
+          quality=$(curl -fsS --retry 2 --max-time 280 -X POST "https://${project}.supabase.co/functions/v1/make-server-49c0e13c/jobs/quality"             -H "Authorization: Bearer ${key}" -H "X-Moon-Job-Token: ${MOON_JOB_TOKEN}" -H 'Content-Type: application/json' -d '{}') || quality='{"error":"failed"}'
+          echo "quality check: $(echo "$quality" | jq -c .)"
+      # LC refuses the server's shared addresses, so the runner reads LC's change feed and records itself (S19).
+      - name: LC names for the label cache
+        env:
+          MOON_JOB_TOKEN: ${{ secrets.MOON_JOB_TOKEN }}
+        run: |
+          if [ -z "${MOON_JOB_TOKEN}" ]; then exit 0; fi
+          project=$(grep -o 'projectId = "[^"]*"' utils/supabase/info.tsx | cut -d'"' -f2)
+          export MOON_KEY=$(grep -o 'publicAnonKey = "[^"]*"' utils/supabase/info.tsx | cut -d'"' -f2)
+          export MOON_API="https://${project}.supabase.co/functions/v1/make-server-49c0e13c"
+          npx --yes tsx@4.19.2 scripts/label-cache-lc.mts

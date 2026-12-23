@@ -3,11 +3,26 @@ main = "index.js"
 compatibility_date = "2025-10-01"
 workers_dev = false
 
-# Only record URIs and the sitemap come here; the rest of mooon.site stays on GitHub Pages.
+# Only record URIs, the sitemap and the catalogue page come here; the rest of mooon.site stays on GitHub Pages.
 routes = [
   { pattern = "mooon.site/resource/*", zone_name = "mooon.site" },
   { pattern = "mooon.site/sitemap.xml", zone_name = "mooon.site" },
+  # A book's catalogue page (opac.html?work=<id>) gets the book's own <head> for search engines; the page
+  # itself is still GitHub Pages' (opacHead.js).
+  { pattern = "mooon.site/opac.html*", zone_name = "mooon.site" },
+  # Live editing rooms (WebSockets): catalogers on the same record see each other.
+  { pattern = "mooon.site/live/*", zone_name = "mooon.site" },
 ]
+
+# One live room per record. The secret LIVE_TICKET_SECRET (set by the deploy workflow from the GitHub
+# secret of the same name) must match the Moon server's; without it every ticket is refused.
+[[durable_objects.bindings]]
+name = "LIVE_ROOM"
+class_name = "LiveRoom"
+
+[[migrations]]
+tag = "v1-live-room"
+new_sqlite_classes = ["LiveRoom"]
 
 [vars]
 MOON_API = "https://gfbagczwhvxxstbfrfhu.supabase.co/functions/v1/make-server-49c0e13c"

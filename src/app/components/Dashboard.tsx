@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { GoToCatalogue } from './GoToCatalogue';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { Badge } from './ui/badge';
@@ -7,8 +8,16 @@ import { useThemeSafe } from '../hooks/useThemeSafe';
 import { getThemeGradients } from '../utils/themeGradients';
 import { getAllRecords, SavedRecord, deleteRecord, logActivity, approveRecord, returnRecord, assignRecord } from '../utils/recordStorageBackend';
 import type { BIBFRAMERecord } from '../types/bibframe';
-import { importSampleRecords, SAMPLE_BOOKS } from '../utils/sampleRecords';
+import { importSampleRecords, SAMPLE_MAX } from '../utils/sampleRecords';
 import { ActivityLog } from './ActivityLog';
+import { StorageUsageCard } from './StorageUsageCard';
+import { OpacVisitsCard } from './OpacVisitsCard';
+import { SectionCards } from './StudioSections';
+import { OpacInsightsCard } from './OpacInsightsCard';
+import { CopiesImportCard } from './CopiesImportCard';
+import { SummaryDraftsCard } from './SummaryDraftsCard';
+import { LinkedDataHealthCard } from './LinkedDataHealthCard';
+import { WebhooksCard } from './WebhooksCard';
 import { UserAvatar } from './UserAvatar';
 import { toast } from 'sonner';
 import { 
@@ -27,23 +36,15 @@ import {
   Zap,
   Search,
   Library,
-  Moon, Undo2, Download} from 'lucide-react';
+  Moon, Orbit, Undo2, Download, Users, Code2, ScrollText} from 'lucide-react';
 import moonLogoWhite from '../../assets/white.png';
 import '../../styles/glassmorphism.css';
+import { readAppWallpaper, saveAppWallpaper, nextAppWallpaper, type AppWallpaper } from '../utils/appWallpaper';
+
+const AsteroidBeltPlanet = React.lazy(() => import('./AsteroidBeltPlanet'));
 
 // 3D Spline Scene from Login Screen
 const SPLINE_SCENE_URL = 'https://my.spline.design/3ddesigntextcopycopy-ICjwUjRH9s8O1NCNqRAWjo5g-5OJ/';
-// Shared with Moon Studio's 3D switch, so one choice applies to both.
-const THREE_D_KEY = 'moon_wolf_3d_bg';
-
-function readThreeD(): boolean {
-  try {
-    const stored = localStorage.getItem(THREE_D_KEY);
-    return stored !== null ? stored === 'true' : true;
-  } catch {
-    return true;
-  }
-}
 
 // Glass Panel Level 1 (VisionOS Primary Floating Window)
 const GLASS_STYLE: React.CSSProperties = {
@@ -93,7 +94,7 @@ interface RecentRecord {
 
 export function Dashboard({ onNavigate, onLoadRecord }: DashboardProps) {
   const { t } = useTranslation();
-  const { isAuthenticated, isSuperAdmin, canReview, user, users: accounts } = useAuth();
+  const { isAuthenticated, isSuperAdmin, canReview, canSeeManuscripts, user, users: accounts } = useAuth();
   // Who a waiting record can be assigned to: the Super Admin and approved reviewers.
   const reviewers = ['isaac', ...accounts.filter((a) => a.role === 'reviewer' && a.status === 'approved').map((a) => a.username)];
   const [showActivityLog, setShowActivityLog] = useState(false);
@@ -106,18 +107,29 @@ export function Dashboard({ onNavigate, onLoadRecord }: DashboardProps) {
   const [isQuickActionsFolded, setIsQuickActionsFolded] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showAllRecords, setShowAllRecords] = useState(false);
-  const [show3d, setShow3d] = useState<boolean>(readThreeD);
+  const [wallpaper, setWallpaper] = useState<AppWallpaper>(readAppWallpaper);
   const isAr = (typeof document !== 'undefined' && document.documentElement.dir === 'rtl');
 
   // The Super Admin adds the sample books (real Arabic and English titles with covers) to the catalogue.
   const [sampleProgress, setSampleProgress] = useState<string | null>(null);
   const addSampleBooks = async () => {
-    const ok = window.confirm(isAr
-      ? `إضافة ${SAMPLE_BOOKS.length} كتاباً حقيقياً (عربي وإنجليزي) مع أغلفتها إلى الفهرس؟ الكتب الموجودة من قبل لا تتغير.`
-      : `Add ${SAMPLE_BOOKS.length} real books (Arabic and English) with their covers to the catalogue? Books already there are left as they are.`);
-    if (!ok) return;
-    setSampleProgress(`0/${SAMPLE_BOOKS.length}`);
-    const r = await importSampleRecords(user?.username || 'isaac', (done, total) => setSampleProgress(`${done}/${total}`));
+    const answer = window.prompt(isAr
+      ? `كم كتاباً حقيقياً جديداً تريد إضافته؟ (1 إلى ${SAMPLE_MAX})
+كل كتاب طبعة حقيقية من Open Library، ومؤلفه مربوط بويكي بيانات ومكتبة الكونغرس وVIAF حين يوجد فيها، وله محور عمل وتصنيف.`
+      : `How many new real books? (1 to ${SAMPLE_MAX})
+Each is a real edition from Open Library; its author is linked to Wikidata, LC and VIAF when they have them, with a work hub and classification.`, '10');
+    if (answer === null) return;
+    const count = Math.min(Math.max(parseInt(answer, 10) || 0, 0), SAMPLE_MAX);
+    if (!count) return;
+    setSampleProgress('…');
+    let r;
+    try {
+      r = await importSampleRecords(user?.username || 'isaac', (done, total) => setSampleProgress(`${done}/${total}`), count);
+    } catch (e) {
+      setSampleProgress(null);
+      toast.error(isAr ? 'تعذر العثور على كتب جديدة' : 'Could not find new books', { description: e instanceof Error ? e.message : String(e) });
+      return;
+    }
     setSampleProgress(null);
     await loadRecords();
     const summary = isAr
@@ -127,10 +139,10 @@ export function Dashboard({ onNavigate, onLoadRecord }: DashboardProps) {
     else toast.success(summary);
   };
 
-  const toggle3d = () => {
-    setShow3d(prev => {
-      const next = !prev;
-      try { localStorage.setItem(THREE_D_KEY, String(next)); } catch {}
+  const cycleWallpaper = () => {
+    setWallpaper(prev => {
+      const next = nextAppWallpaper(prev);
+      saveAppWallpaper(next);
       return next;
     });
   };
@@ -309,6 +321,29 @@ export function Dashboard({ onNavigate, onLoadRecord }: DashboardProps) {
       gradient: 'from-emerald-500 via-teal-600 to-cyan-700',
       iconBg: 'from-emerald-400 to-teal-600'
     },
+    {
+      id: 'wolf-moon-marc',
+      label: 'MARC 21 → BIBFRAME',
+      description: isAr
+        ? 'فهرِس بمارك 21 (حقول أو نص) ويُبنى BIBFRAME فوراً وأنت تكتب'
+        : 'Catalogue in MARC 21 (fields or text); BIBFRAME is built as you type',
+      icon: Code2,
+      action: 'wolf-moon-marc',
+      gradient: 'from-indigo-600 via-blue-600 to-sky-700',
+      iconBg: 'from-indigo-400 to-sky-600'
+    },
+    // The Al-Qamar manuscripts catalogue: only the Super Admin and Manuscripts accounts see this card.
+    ...(canSeeManuscripts ? [{
+      id: 'manuscripts',
+      label: isAr ? 'المخطوطات' : 'MANUSCRIPTS',
+      description: isAr
+        ? 'فهرس القمر: 107٬149 مخطوطة عربية وفارسية وعثمانية · MARC 21 / RDA'
+        : 'The Al-Qamar catalogue: 107,149 Arabic, Persian and Ottoman manuscripts · MARC 21 / RDA',
+      icon: ScrollText,
+      action: 'manuscripts',
+      gradient: 'from-amber-600 via-orange-600 to-rose-700',
+      iconBg: 'from-amber-400 to-orange-600'
+    }] : []),
   ];
 
   const formatTimestamp = (date: Date) => {
@@ -341,8 +376,8 @@ export function Dashboard({ onNavigate, onLoadRecord }: DashboardProps) {
   return (
     <div className="relative min-h-screen w-full overflow-x-hidden bg-black text-white selection:bg-blue-500/30">
       
-      {/* ===== 1. INTERACTIVE 3D SPLINE SCENE FROM LOGIN SCREEN (can be switched off) ===== */}
-      {show3d ? (
+      {/* ===== 1. INTERACTIVE 3D WALLPAPER (Spline 3D / Asteroid Belt Planet / Off) ===== */}
+      {wallpaper === 'spline' ? (
         <div
           className="fixed inset-0 z-0 overflow-hidden pointer-events-auto"
           style={{ top: '-10%', height: '120%' }}
@@ -361,6 +396,18 @@ export function Dashboard({ onNavigate, onLoadRecord }: DashboardProps) {
               background: 'transparent'
             }}
           />
+        </div>
+      ) : wallpaper === 'asteroid' ? (
+        <div className="fixed inset-0 z-0 overflow-hidden pointer-events-auto">
+          <React.Suspense fallback={<div className="w-full h-full bg-black" />}>
+            <AsteroidBeltPlanet
+              height="100vh"
+              interactive={true}
+              shatter={false}
+              params={{ center: [0.58, 0.48], size: 0.94 }}
+              className="w-full h-full"
+            />
+          </React.Suspense>
         </div>
       ) : (
         <div
@@ -392,18 +439,52 @@ export function Dashboard({ onNavigate, onLoadRecord }: DashboardProps) {
 
             <button
               type="button"
-              onClick={toggle3d}
-              aria-pressed={show3d}
+              onClick={cycleWallpaper}
+              aria-pressed={wallpaper !== 'off'}
               className="hover:scale-105 active:scale-95 transition-all flex items-center gap-2 px-5 py-2.5 text-sm font-bold cursor-pointer"
               style={{
                 ...LIQUID_GLASS_PURPLE_REPLACEMENT,
-                color: show3d ? '#0369a1' : '#475569',
+                color: wallpaper === 'off' ? '#475569' : '#0369a1',
               }}
-              title={show3d ? (isAr ? 'إيقاف الخلفية ثلاثية الأبعاد' : 'Turn the 3D background off') : (isAr ? 'تشغيل الخلفية ثلاثية الأبعاد' : 'Turn the 3D background on')}
+              title={
+                wallpaper === 'spline'
+                  ? (isAr ? 'Spline 3D (انقر للتبديل إلى الكوكب الحلقي)' : 'Spline 3D (Click to switch to Asteroid Belt Planet)')
+                  : wallpaper === 'asteroid'
+                    ? (isAr ? 'الكوكب الحلقي 3D (انقر لإيقاف الخلفية ثلاثية الأبعاد)' : 'Asteroid Belt Planet (Click to turn 3D background off)')
+                    : (isAr ? 'الخلفية ثلاثية الأبعاد معطّلة (انقر للتبديل إلى Spline 3D)' : '3D background off (Click to switch to Spline 3D)')
+              }
             >
-              <Box className="h-4 w-4" />
-              <span>{show3d ? (isAr ? '3D مفعّل' : '3D ON') : (isAr ? '3D معطّل' : '3D OFF')}</span>
+              {wallpaper === 'asteroid' ? <Orbit className="h-4 w-4" /> : <Box className="h-4 w-4" />}
+              <span>
+                {wallpaper === 'spline'
+                  ? (isAr ? '3D مفعّل' : '3D Spline')
+                  : wallpaper === 'asteroid'
+                    ? (isAr ? 'الكوكب الحلقي' : 'Asteroid 3D')
+                    : (isAr ? '3D معطّل' : '3D OFF')}
+              </span>
             </button>
+            <button
+              type="button"
+              onClick={() => onNavigate?.('entities')}
+              className="hover:scale-105 active:scale-95 transition-all flex items-center gap-2 px-5 py-2.5 text-sm font-bold cursor-pointer"
+              style={{ ...LIQUID_GLASS_PURPLE_REPLACEMENT, color: '#0369a1' }}
+              title={isAr ? 'الأشخاص والأماكن والموضوعات والأعمال: يُفهرس كلٌّ مرة واحدة' : 'People, places, topics and works: each catalogued once'}
+            >
+              <Users className="h-4 w-4" />
+              <span>{isAr ? 'الكيانات' : 'Entities'}</span>
+            </button>
+            {canSeeManuscripts && (
+              <button
+                type="button"
+                onClick={() => onNavigate?.('manuscripts')}
+                className="hover:scale-105 active:scale-95 transition-all flex items-center gap-2 px-5 py-2.5 text-sm font-bold cursor-pointer"
+                style={{ ...LIQUID_GLASS_PURPLE_REPLACEMENT, color: '#0369a1' }}
+                title={isAr ? 'فهرس القمر: 107٬149 مخطوطة (للمشرف العام وحسابات المخطوطات)' : 'The Al-Qamar catalogue: 107,149 manuscripts (Super Admin and Manuscripts accounts)'}
+              >
+                <ScrollText className="h-4 w-4" />
+                <span>{isAr ? 'المخطوطات' : 'Manuscripts'}</span>
+              </button>
+            )}
             {isSuperAdmin && (
               <button
                 type="button"
@@ -421,6 +502,21 @@ export function Dashboard({ onNavigate, onLoadRecord }: DashboardProps) {
             )}
           </div>
         </div>
+
+        <SectionCards isAr={isAr} onOpenSection={(id) => onNavigate?.(id)} />
+
+        {isSuperAdmin && <StorageUsageCard isAr={isAr} />}
+
+        {isSuperAdmin && <LinkedDataHealthCard isAr={isAr} />}
+        {isSuperAdmin && <WebhooksCard isAr={isAr} />}
+        {isSuperAdmin && <CopiesImportCard isAr={isAr} />}
+        <SummaryDraftsCard isAr={isAr} />
+
+        {isSuperAdmin && <OpacVisitsCard isAr={isAr} />}
+        {isSuperAdmin && <OpacInsightsCard isAr={isAr} />}
+
+        {/* One account: the public catalogue is one click away (the same sign-in works there). */}
+        <GoToCatalogue isAr={isAr} className="sm:text-xl" note={isAr ? 'الفهرس العام: حسابك نفسه يعمل هناك' : 'The public catalogue: your account works there too'} />
 
         {/* Stats Grid - Glass Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -506,7 +602,7 @@ export function Dashboard({ onNavigate, onLoadRecord }: DashboardProps) {
               <div>
                 <h2 className="text-3xl font-black tracking-tight" style={{ color: '#2d3748' }}>Favorite Tools</h2>
                 <p className="text-base mt-1 font-semibold" style={{ color: '#4a5568' }}>
-                  2 tools ready for quick access
+                  {mainActions.length} tools ready for quick access
                 </p>
               </div>
             </div>
@@ -518,7 +614,15 @@ export function Dashboard({ onNavigate, onLoadRecord }: DashboardProps) {
               return (
                 <button
                   key={action.id}
-                  onClick={() => onNavigate?.(action.action)}
+                  onClick={() => {
+                    // The MARC 21 card opens the editor on its MARC 21 tab (once; Moon otherwise opens in BIBFRAME).
+                    if (action.action === 'wolf-moon-marc') {
+                      try { localStorage.setItem('moon-open-tab', 'marc-editor'); } catch {}
+                      onNavigate?.('wolf-moon');
+                      return;
+                    }
+                    onNavigate?.(action.action);
+                  }}
                   className="group relative overflow-hidden transition-all duration-700 hover:scale-[1.02] active:scale-[0.98] focus:outline-none cursor-pointer flex flex-col justify-between"
                   style={{
                     animationName: 'fadeInUp',

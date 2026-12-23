@@ -8,7 +8,12 @@
  */
 import jsonld from "npm:jsonld@8.3.3";
 import { Parser, Writer } from "npm:n3@1.17.4";
-import { toRdfXml } from "./rdfXml.tsx";
+import { toBoundedRdfXml } from "./rdfXml.tsx";
+import { withLcAdminMetadata, type AdminFacts } from "./lcAdminMetadata.tsx";
+import { entityNodes } from "./entityDocument.tsx";
+import { withLcLabels } from "./lcLabels.tsx";
+import { finishPublished } from "./publishedOutput.tsx";
+import { licenceOf } from "./licence.tsx";
 
 export const BASE_URI = (Deno.env.get("MOON_URI_BASE") || "https://mooon.site/resource").replace(/\/+$/, "");
 
@@ -19,7 +24,14 @@ export const CONTEXT: Record<string, string> = {
   rdfs: "http://www.w3.org/2000/01/rdf-schema#",
   xsd: "http://www.w3.org/2001/XMLSchema#",
   madsrdf: "http://www.loc.gov/mads/rdf/v1#",
+  // An agent's links to the same person elsewhere (Wikidata, VIAF, LC), kept in the published record.
+  owl: "http://www.w3.org/2002/07/owl#",
   moonext: new URL("/ontology/", BASE_URI).toString(),
+  // Copies' markings, condition and actions (Art and Rare Materials 1.0), and Moon's SKOS vocabularies (S24).
+  arm: "https://w3id.org/arm/ontology/1.0/",
+  // Each record's licence (S23).
+  dcterms: "http://purl.org/dc/terms/",
+  skos: "http://www.w3.org/2004/02/skos/core#",
 };
 
 export type Format = "jsonld" | "nt" | "ttl" | "rdf" | "html";
@@ -61,9 +73,26 @@ export function negotiate(accept: string | null | undefined): Format {
   return "html";
 }
 
+/**
+ * A published record as it is served as linked data: its stored document with admin metadata the way LC
+ * writes it (history events, BIBFRAME version, cataloguing language, local record number).
+ */
+export function publishedDocument(record: { id: string; document: any; title?: string; cataloger?: string; createdAt?: string; saved?: string; approvedBy?: string; metadata?: Record<string, unknown> }): any {
+  const facts: AdminFacts = { id: record.id, cataloger: record.cataloger, createdAt: record.createdAt, saved: record.saved, approvedBy: record.approvedBy, license: licenceOf(record).uri };
+  // Access points (bflc:aap) on Works and Hubs, and LC variant title types, as LC's records carry them.
+  // Then strict BIBFRAME 3.0.1, language-tagged and with EDTF dates (publishedOutput.tsx, Phase 12).
+  return finishPublished(withLcLabels(withLcAdminMetadata(record.document, facts, BASE_URI)), { title: record.title });
+}
+
 /** The stored document with a full @context, ready for any JSON-LD processor. */
 export function toJsonLd(document: any): any {
   return { "@context": CONTEXT, "@graph": Array.isArray(document?.["@graph"]) ? document["@graph"] : [] };
+}
+
+/** The document flattened and expanded (full IRIs, every value in a list), as FOLIO's linked-data import reads. */
+export async function flattened(document: any): Promise<any[]> {
+  const flat: any = await jsonld.flatten(toJsonLd(document));
+  return Array.isArray(flat) ? flat : Array.isArray(flat?.["@graph"]) ? flat["@graph"] : [];
 }
 
 export async function toNTriples(document: any): Promise<string> {
@@ -78,9 +107,9 @@ export async function toTurtle(document: any): Promise<string> {
     writer.end((err: Error | null, out: string) => (err ? reject(err) : resolve(out))));
 }
 
-/** N-Triples text → RDF/XML. */
+/** N-Triples text → RDF/XML, in the bounded-description shape LC's Marva and bibframe2marc read. */
 export function nTriplesToRdfXml(nt: string, prefixes: Record<string, string> = CONTEXT): string {
-  return toRdfXml(new Parser({ format: "N-Triples" }).parse(nt) as any, prefixes);
+  return toBoundedRdfXml(new Parser({ format: "N-Triples" }).parse(nt) as any, prefixes);
 }
 
 export async function toRdfXmlText(document: any): Promise<string> {
@@ -90,42 +119,17 @@ export async function toRdfXmlText(document: any): Promise<string> {
 const AUTHORITY_CONTEXT: Record<string, string> = {
   ...CONTEXT,
   skos: "http://www.w3.org/2004/02/skos/core#",
-  owl: "http://www.w3.org/2002/07/owl#",
 };
 
 /**
- * A local authority entry as linked data: the thing itself (bf:Person, bf:Organization, bf:Place or
- * bf:Topic) with its preferred and variant names, owl:sameAs links to LC / VIAF / Wikidata, and dates.
+ * A Moon entity as linked data, in LC's two parts: the thing itself (bf:Person … bf:Temporal) and its MADS
+ * authority data at <uri>#authority (see entityDocument.tsx).
  */
 export function authorityDocument(a: {
   id: string; kind: string; label: string; variants: string[]; sameAs: string[]; note?: string | null; data?: any;
 }, expressions: string[] = []): any {
-  const uri = `${BASE_URI}/${a.kind}/${a.id}`;
-  const agentType = String(a.data?.agentType || "").toLowerCase();
-  const type = a.kind === "hub" ? "bf:Hub" : a.kind === "place" ? "bf:Place" : a.kind === "topic" ? "bf:Topic"
-    : agentType === "organization" ? "bf:Organization" : agentType === "family" ? "bf:Family" : "bf:Person";
-  const node: any = { "@id": uri, "@type": [type], "rdfs:label": a.label, "skos:prefLabel": a.label };
-  if (a.variants.length) node["skos:altLabel"] = a.variants;
-  if (a.sameAs.length) node["owl:sameAs"] = a.sameAs.map((s) => ({ "@id": s }));
-  if (a.note) node["skos:note"] = a.note;
-  if (a.data?.birthDate) node["madsrdf:birthDate"] = String(a.data.birthDate);
-  if (a.data?.deathDate) node["madsrdf:deathDate"] = String(a.data.deathDate);
-  if (a.kind === "hub") {
-    // A hub's name is its authorized access point; its title and creator as LC's hubs give them.
-    node["bflc:aap"] = a.label;
-    const title = String(a.data?.title || "").trim();
-    if (title) node["bf:title"] = { "@type": "bf:Title", "bf:mainTitle": title };
-    const creator = String(a.data?.creator || "").trim();
-    const creatorUri = String(a.data?.creatorUri || "").trim();
-    if (creator || /^https?:\/\//.test(creatorUri)) {
-      const agent: any = /^https?:\/\//.test(creatorUri) ? { "@id": creatorUri } : { "@type": "bf:Agent" };
-      if (creator) agent["rdfs:label"] = creator;
-      node["bf:contribution"] = { "@type": "bf:PrimaryContribution", "bf:agent": agent };
-    }
-    if (a.data?.language) node["bf:language"] = String(a.data.language);
-    if (expressions.length) node["bf:hasExpression"] = expressions.map((id) => ({ "@id": id }));
-  }
-  return { "@context": AUTHORITY_CONTEXT, "@graph": [node] };
+  // Through the same last step as records: Arabic names tagged @ar (romanized forms beside them @ar-Latn).
+  return finishPublished({ "@context": AUTHORITY_CONTEXT, "@graph": entityNodes(a, BASE_URI, expressions) });
 }
 
 export async function authorityNTriples(doc: any): Promise<string> {
@@ -169,19 +173,34 @@ export function scopeBlankNodes(value: any, prefix: string): any {
   return out;
 }
 
-/** All the given records in one JSON-LD document (one @graph), blank nodes kept apart per record. */
-export function dumpJsonLd(documents: any[]): any {
+/**
+ * All the given records in one JSON-LD document (one @graph), blank nodes kept apart per record; then the
+ * entities they use (authorityDocument: MADS authority + real-world object + owl:sameAs), so the dump and
+ * SPARQL can follow a record to its author and on to LC, VIAF and Wikidata.
+ */
+export function dumpJsonLd(documents: any[], entityDocs: any[] = []): any {
   const graph = documents.flatMap((doc, i) =>
     (Array.isArray(doc?.["@graph"]) ? doc["@graph"] : []).map((n: any) => scopeBlankNodes(n, `r${i}`)));
-  return { "@context": CONTEXT, "@graph": graph };
+  const entities = entityDocs.flatMap((doc, i) =>
+    (Array.isArray(doc?.["@graph"]) ? doc["@graph"] : []).map((n: any) => scopeBlankNodes(n, `e${i}`)));
+  return { "@context": { ...AUTHORITY_CONTEXT, ...CONTEXT }, "@graph": [...graph, ...entities] };
 }
 
 /** All the given records as N-Triples, record by record; blank nodes renamed per record. */
-export async function dumpNTriples(documents: any[]): Promise<string> {
+export async function dumpNTriples(documents: any[], entityDocs: any[] = []): Promise<string> {
   const parts: string[] = [];
   for (let i = 0; i < documents.length; i++) {
     const nt = await toNTriples(documents[i]);
     parts.push(nt.replace(/_:([A-Za-z0-9_-]+)/g, `_:r${i}-$1`));
   }
+  for (let i = 0; i < entityDocs.length; i++) {
+    const nt = await authorityNTriples(entityDocs[i]);
+    parts.push(nt.replace(/_:([A-Za-z0-9_-]+)/g, `_:e${i}-$1`));
+  }
   return parts.join("");
+}
+
+/** Every entity as linked data (hubs with the published works that express them), for the dump and SPARQL. */
+export function entityDocuments(entities: Array<{ id: string; kind: string; label: string; variants: string[]; sameAs: string[]; note?: string | null; data?: any }>, publishedDocs: any[]): any[] {
+  return entities.map((e) => authorityDocument(e, e.kind === "hub" ? worksExpressing(publishedDocs, `${BASE_URI}/hub/${e.id}`) : []));
 }

@@ -62,6 +62,12 @@ function fromRow(row: any): StoredRecord {
 }
 
 /** A row of the published_records view: the record as the public catalogue shows it. */
+/**
+ * The published_records view's columns a record needs. Not "*": the view also builds search_text by normalizing the
+ * whole document of every record, which the record itself never uses, and which made the published list slow.
+ */
+const PUBLISHED_COLUMNS = "id, title, document, metadata, cataloger, created_at, updated_at, approved_by, approved_at, published_version, cover_url";
+
 function fromPublishedRow(row: any): StoredRecord {
   return {
     id: row.id,
@@ -121,7 +127,7 @@ export async function listRecords(): Promise<StoredRecord[]> {
  * for review. Null when it was never published, was deleted or does not exist.
  */
 export async function getPublishedRecord(id: string): Promise<StoredRecord | null> {
-  const { data, error } = await sb().from("published_records").select("*").eq("id", id).maybeSingle();
+  const { data, error } = await sb().from("published_records").select(PUBLISHED_COLUMNS).eq("id", id).maybeSingle();
   if (error) throw new Error(`[records] published read ${id} failed: ${error.message}`);
   if (data) return fromPublishedRow(data);
   // A record not copied to the table yet is public if its key-value row is published.
@@ -133,17 +139,70 @@ export async function getPublishedRecord(id: string): Promise<StoredRecord | nul
 
 /** Every published record, each at its published version. */
 export async function listPublishedRecords(): Promise<StoredRecord[]> {
+  // Page by page: the database gives at most 1,000 rows a request, and the catalogue must not stop at a thousand.
+  const pages = async (build: (from: number, to: number) => any, size = 500): Promise<any[]> => {
+    const rows: any[] = [];
+    for (let from = 0; ; from += size) {
+      const { data, error } = await build(from, from + size - 1);
+      if (error) throw new Error(`[records] published list failed: ${error.message}`);
+      rows.push(...(data || []));
+      if (!data || data.length < size) return rows;
+    }
+  };
   const [published, all] = await Promise.all([
-    sb().from("published_records").select("*"),
-    sb().from("records").select("id"),
+    pages((from, to) => sb().from("published_records").select(PUBLISHED_COLUMNS).order("id").range(from, to)),
+    pages((from, to) => sb().from("records").select("id").order("id").range(from, to), 1000),
   ]);
-  if (published.error) throw new Error(`[records] published list failed: ${published.error.message}`);
-  if (all.error) throw new Error(`[records] list failed: ${all.error.message}`);
-  const inTable = new Set((all.data || []).map((r: any) => r.id));
+  const inTable = new Set(all.map((r: any) => r.id));
   const notCopied = (await kv.getByPrefix("bibframe:record:"))
     .map(fromKv)
     .filter((r): r is StoredRecord => !!r && !!r.id && !inTable.has(r.id) && r.status === "complete");
-  return [...(published.data || []).map(fromPublishedRow), ...notCopied];
+  return [...published.map(fromPublishedRow), ...notCopied];
+}
+
+/** Records that were published and are now deleted (for the change feed's Delete activities). */
+export async function listWithdrawnRecords(): Promise<Array<{ id: string; title?: string; createdAt?: string; saved?: string; deletedAt: string }>> {
+  const { data, error } = await sb().from("records").select("id, title, created_at, updated_at, deleted_at")
+    .not("deleted_at", "is", null).not("published_version", "is", null);
+  if (error) throw new Error(`[records] withdrawn list failed: ${error.message}`);
+  return (data || []).map((r: any) => ({ id: r.id, title: r.title, createdAt: r.created_at, saved: r.updated_at, deletedAt: r.deleted_at }));
+}
+
+// ---- Label cache (Phase 13 S19): LC and Wikidata names, written only by the refresh job ----
+
+export interface LabelRow { uri: string; source: "lc" | "wikidata"; labels: Array<{ value: string; lang?: string }>; sourceModified?: string; fetchedAt: string; missing?: boolean }
+const fromLabelRow = (r: any): LabelRow => ({ uri: r.uri, source: r.source, labels: r.labels || [], ...(r.source_modified ? { sourceModified: r.source_modified } : {}), fetchedAt: r.fetched_at, ...(r.missing ? { missing: true } : {}) });
+
+export async function allCachedLabels(): Promise<LabelRow[]> {
+  const out: LabelRow[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb().from("label_cache").select("*").range(from, from + 999);
+    if (error) throw new Error(`[labels] read failed: ${error.message}`);
+    out.push(...(data || []).map(fromLabelRow));
+    if (!data || data.length < 1000) return out;
+  }
+}
+export async function cachedLabels(uris: string[]): Promise<LabelRow[]> {
+  if (!uris.length) return [];
+  const { data, error } = await sb().from("label_cache").select("*").in("uri", uris);
+  if (error) throw new Error(`[labels] read failed: ${error.message}`);
+  return (data || []).map(fromLabelRow);
+}
+export async function storeLabels(rows: LabelRow[]): Promise<void> {
+  for (let i = 0; i < rows.length; i += 200) {
+    const { error } = await sb().from("label_cache").upsert(rows.slice(i, i + 200).map((r) => ({
+      uri: r.uri, source: r.source, labels: r.labels, source_modified: r.sourceModified ?? null, fetched_at: r.fetchedAt, missing: !!r.missing,
+    })));
+    if (error) throw new Error(`[labels] store failed: ${error.message}`);
+  }
+}
+export async function labelState(key: string): Promise<string | null> {
+  const { data } = await sb().from("label_cache_state").select("value").eq("key", key).maybeSingle();
+  return data?.value ?? null;
+}
+export async function setLabelState(key: string, value: string): Promise<void> {
+  const { error } = await sb().from("label_cache_state").upsert({ key, value });
+  if (error) throw new Error(`[labels] state failed: ${error.message}`);
 }
 
 /** Thrown when a save starts from an older version than the record's current one. */
@@ -362,7 +421,7 @@ export async function findPublishedByUri(uri: string): Promise<{ id: string; tit
   return data ?? null;
 }
 
-export type NotificationKind = "welcome" | "review" | "approved" | "returned" | "comment" | "assigned";
+export type NotificationKind = "welcome" | "signup" | "review" | "approved" | "returned" | "comment" | "assigned" | "suggestion" | "suggestion_accepted" | "suggestion_declined";
 
 /** Assigns a record to a reviewer (or clears it with null); false when the record does not exist. */
 export async function assignRecord(id: string, username: string | null): Promise<boolean> {
@@ -410,6 +469,11 @@ export interface FieldComment {
   createdAt: string;
   resolvedAt?: string;
   resolvedBy?: string;
+  /** A suggested new value for the field (a "suggest a change"), and what the record's cataloger decided. */
+  suggested?: string | null;
+  decision?: 'accepted' | 'declined' | null;
+  decidedBy?: string | null;
+  decidedAt?: string | null;
 }
 
 /** Every comment on a record's fields, oldest first. */
@@ -432,6 +496,70 @@ export async function resolveComment(recordId: string, id: number, by: string, r
   return data as number;
 }
 
+/** A suggested new value for one field, with the reason (Phase 13 S4). */
+export async function addSuggestion(recordId: string, field: string, body: string, value: string, author: string): Promise<FieldComment> {
+  const { data, error } = await sb().rpc("moon_add_suggestion", { p_record: recordId, p_field: field, p_body: body, p_value: value, p_author: author });
+  if (error) throw new Error(`[suggestions] add on ${recordId} failed: ${error.message}`);
+  return data;
+}
+
+/** Accepts or declines an open suggestion; null when there is none to decide. */
+export async function decideSuggestion(recordId: string, id: number, by: string, accept: boolean): Promise<FieldComment | null> {
+  const { data, error } = await sb().rpc("moon_decide_suggestion", { p_record: recordId, p_id: id, p_by: by, p_accept: accept });
+  if (error) throw new Error(`[suggestions] decide ${id} failed: ${error.message}`);
+  return data ?? null;
+}
+
+/** Where an entity's outside link came from (Phase 13 S18): who, when, how, and a machine match's confidence. */
+export interface LinkSource { uri: string; addedBy: string; addedAt: string; method: 'person' | 'reconcile' | 'record' | 'import'; confidence?: number | null; evidence?: string | null }
+
+/** Records who added an outside link and how; the first statement of a link is kept. */
+export async function addLinkSource(id: string, s: Omit<LinkSource, 'addedAt'>): Promise<void> {
+  const { error } = await sb().rpc("moon_add_link_source", {
+    p_id: id, p_uri: s.uri, p_by: s.addedBy, p_method: s.method, p_confidence: s.confidence ?? null, p_evidence: s.evidence ?? null,
+  });
+  if (error) console.error(`[link sources] ${id} failed: ${error.message}`);
+}
+
+export async function listLinkSources(id: string): Promise<LinkSource[]> {
+  const { data, error } = await sb().rpc("moon_link_sources", { p_id: id });
+  if (error) throw new Error(`[link sources] list ${id} failed: ${error.message}`);
+  return data || [];
+}
+
+/** A request to merge two entities or split a merged one (Phase 13 S18), decided by the Super Admin. */
+export interface EntityRequest {
+  id: number; kind: 'merge' | 'split'; from: string; into: string; reason: string; askedBy: string; askedAt: string;
+  status: 'open' | 'approved' | 'declined'; decidedBy?: string | null; decidedAt?: string | null; note?: string | null;
+  fromLabel?: string; intoLabel?: string; entityKind?: string;
+}
+
+/** Asks for a merge or split; null when it does not fit (missing, other kind, not merged …). */
+export async function requestEntityChange(kind: 'merge' | 'split', from: string, into: string, reason: string, by: string): Promise<EntityRequest | null> {
+  const { data, error } = await sb().rpc("moon_request_entity_change", { p_kind: kind, p_from: from, p_into: into, p_reason: reason, p_by: by });
+  if (error) throw new Error(`[entity requests] ask failed: ${error.message}`);
+  return data ?? null;
+}
+
+export async function decideEntityRequest(id: number, by: string, approve: boolean): Promise<EntityRequest | null> {
+  const { data, error } = await sb().rpc("moon_decide_entity_request", { p_id: id, p_by: by, p_approve: approve });
+  if (error) throw new Error(`[entity requests] decide ${id} failed: ${error.message}`);
+  return data ?? null;
+}
+
+export async function listEntityRequests(status: 'open' | 'approved' | 'declined' | null): Promise<EntityRequest[]> {
+  const { data, error } = await sb().rpc("moon_list_entity_requests", { p_status: status });
+  if (error) throw new Error(`[entity requests] list failed: ${error.message}`);
+  return data || [];
+}
+
+/** The entities merged into this one (to offer splitting them off again). */
+export async function mergedInto(id: string): Promise<Array<{ id: string; label: string }>> {
+  const { data, error } = await sb().from("authorities").select("id, label").eq("merged_into", id).order("label");
+  if (error) throw new Error(`[authorities] merged into ${id} failed: ${error.message}`);
+  return data || [];
+}
+
 export interface PossibleDuplicate {
   id: string;
   title: string;
@@ -449,7 +577,7 @@ export async function findDuplicates(id: string | null, document: any): Promise<
 
 // ── Local authority file: Moon's own people, organizations, places and topics ─────────────────────
 
-export type AuthorityKind = "agent" | "place" | "topic" | "hub";
+export type AuthorityKind = "agent" | "place" | "topic" | "hub" | "genre" | "period";
 
 export interface Authority {
   id: string;
@@ -463,6 +591,8 @@ export interface Authority {
   createdAt: string;
   updatedAt: string;
   mergedInto?: string | null;
+  /** Goes up by one with every edit; an edit names the version it started from. */
+  version?: number;
 }
 
 /** A readable, permanent id: the name's Latin letters (if any) plus a random tail, e.g. ali-al-wardi-3f9a1c2e. */
@@ -493,6 +623,27 @@ export async function searchAuthorities(query: string, kind?: AuthorityKind | nu
   return data || [];
 }
 
+/** Every entity (not merged), for the data dump and SPARQL (Phase 12). */
+export async function listAllAuthorities(): Promise<Authority[]> {
+  const { data, error } = await sb().rpc("moon_list_authorities");
+  if (error) throw new Error(`[authorities] list failed: ${error.message}`);
+  return data || [];
+}
+
+/** The entity file in numbers (Phase 12 audit): total, how many link outward, by kind. */
+export async function authorityStats(): Promise<{ total: number; withOutsideLinks: number; byKind: Record<string, number> }> {
+  const { data, error } = await sb().rpc("moon_authority_stats");
+  if (error) throw new Error(`[authorities] stats failed: ${error.message}`);
+  return data || { total: 0, withOutsideLinks: 0, byKind: {} };
+}
+
+/** The entity (not merged) that already has one of these outside links, however the link is spelled. */
+export async function findAuthorityByLinks(uris: string[], kind?: AuthorityKind | null): Promise<Authority | null> {
+  const { data, error } = await sb().rpc("moon_find_authority_by_links", { p_links: uris, p_kind: kind ?? null });
+  if (error) throw new Error(`[authorities] find by link failed: ${error.message}`);
+  return data || null;
+}
+
 export async function getAuthority(id: string): Promise<Authority | null> {
   const { data, error } = await sb().rpc("moon_get_authority", { p_id: id });
   if (error) throw new Error(`[authorities] get ${id} failed: ${error.message}`);
@@ -515,6 +666,34 @@ export async function mergeAuthority(from: string, into: string): Promise<boolea
   const { data, error } = await sb().rpc("moon_merge_authority", { p_from: from, p_into: into });
   if (error) throw new Error(`[authorities] merge ${from} → ${into} failed: ${error.message}`);
   return data === true;
+}
+
+/** Changes an entry's name, other names, links, note and details. The old state is kept in its history.
+ *  "conflict" when someone saved it since `expectedVersion`; "duplicate" when another entry of the same kind
+ *  already has the new name; "missing" when it does not exist or was merged. */
+export async function updateAuthority(id: string, input: {
+  label: string; variants: string[]; sameAs: string[]; note?: string | null; data: Record<string, unknown>;
+}, by: string, expectedVersion?: number): Promise<{ status: "ok" | "conflict" | "duplicate" | "missing"; authority?: Authority; other?: Authority }> {
+  const { data, error } = await sb().rpc("moon_update_authority", {
+    p_id: id, p_label: input.label, p_variants: input.variants, p_same_as: input.sameAs, p_note: input.note ?? null,
+    p_data: input.data, p_by: by, p_expected_version: expectedVersion ?? null,
+  });
+  if (error) throw new Error(`[authorities] update ${id} failed: ${error.message}`);
+  return data;
+}
+
+/** Earlier states of an entry, newest first: { version, label, …, changedBy, changedAt }. */
+export async function authorityHistory(id: string): Promise<any[]> {
+  const { data, error } = await sb().rpc("moon_authority_history", { p_id: id });
+  if (error) throw new Error(`[authorities] history ${id} failed: ${error.message}`);
+  return data || [];
+}
+
+/** How many records (not deleted) point to this address, and a few of them. */
+export async function authorityUsage(uri: string, links: string[] = []): Promise<{ count: number; records: Array<{ id: string; title: string }> }> {
+  const { data, error } = await sb().rpc("moon_authority_usage", { p_uri: uri, p_links: links });
+  if (error) throw new Error(`[authorities] usage failed: ${error.message}`);
+  return data || { count: 0, records: [] };
 }
 
 // ── Record covers: one picture per record in the public Storage bucket "covers" ───────────────────

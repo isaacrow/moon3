@@ -5,6 +5,7 @@
 
 import React, { useState, useRef, useContext } from 'react';
 import { FieldComments } from '../FieldComments';
+import { GlossaryTip } from '../GlossaryTip';
 import { ChevronDown, ChevronUp, Plus, X, Edit2, Link as LinkIcon, FileText } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n/config';
@@ -349,6 +350,8 @@ interface OntologyDrivenFormRendererProps {
   isLight?: boolean;
   hiddenFields?: Set<string>;
   onHideField?: (fieldKey: string) => void;
+  /** Simple mode (S22): show only these fields; the others keep their values, out of sight. */
+  onlyFields?: Set<string>;
 }
 
 export function OntologyDrivenFormRenderer({ 
@@ -360,6 +363,7 @@ export function OntologyDrivenFormRenderer({
   isLight = false,
   hiddenFields,
   onHideField,
+  onlyFields,
 }: OntologyDrivenFormRendererProps) {
   const formTheme: FormTheme = React.useMemo(() => {
     if (isLight) {
@@ -456,7 +460,7 @@ export function OntologyDrivenFormRenderer({
             </button>
           </div>
         </div>
-        {categories.map((category, index) => (
+        {categories.filter((c) => !onlyFields || getPropertiesByCategory(entityType, c).some((p) => onlyFields.has(p.shortName))).map((category, index) => (
           <div
             key={category}
             className="rounded-[20px] overflow-visible"
@@ -480,6 +484,7 @@ export function OntologyDrivenFormRenderer({
               onChange={onChange}
               hiddenFields={hiddenFields}
               onHideField={onHideField}
+              onlyFields={onlyFields}
             />
           </div>
         ))}
@@ -498,6 +503,7 @@ function CategorySection({
   onChange,
   hiddenFields,
   onHideField,
+  onlyFields,
 }: {
   category: string;
   entityType: string;
@@ -508,8 +514,9 @@ function CategorySection({
   onChange: (nodeUri: string, property: string, value: any) => void;
   hiddenFields?: Set<string>;
   onHideField?: (fieldKey: string) => void;
+  onlyFields?: Set<string>;
 }) {
-  const allProperties = getPropertiesByCategory(entityType, category);
+  const allProperties = getPropertiesByCategory(entityType, category).filter(p => !onlyFields || onlyFields.has(p.shortName));
   const properties = hiddenFields
     ? allProperties.filter(p => !hiddenFields.has(`registry:${p.shortName}`))
     : allProperties;
@@ -557,13 +564,15 @@ function CategorySection({
           }}
         >
           {properties.map((property) => (
-            <div key={property.shortName} className="relative group overflow-visible">
+            <div key={property.shortName} data-live-field={`${entityType}:${property.shortName}`} data-live-label={property.label} className="relative group overflow-visible">
               <PropertyRenderer
                 property={property}
                 value={getFieldValue(node, property.shortName)}
                 onChange={(value) => onChange(nodeUri, property.shortName, value)}
               />
-              <FieldComments field={`${entityType}:${property.shortName}`} label={property.label} />
+              {/* What the field is, in plain words, and its MARC fields (S22). */}
+              <GlossaryTip term={property.shortName} className="absolute -top-1 z-10" style={{ position: 'absolute', insetInlineEnd: onHideField ? '24px' : '-4px' }} />
+              <FieldComments field={`${entityType}:${property.shortName}`} label={property.label} value={getFieldValue(node, property.shortName)} onApply={(value) => onChange(nodeUri, property.shortName, value)} />
               {onHideField && (
                 <button
                   onClick={() => onHideField(`registry:${property.shortName}`)}
@@ -671,6 +680,20 @@ function SinglePropertyRenderer({
     return (q: string) => searchAllAuthorities(q, 'subject');
   };
 
+  // Which kind of Moon entity a name typed here becomes when it is not found (fields that pick from a fixed
+  // list, such as languages or carriers, make none).
+  const entityKindOf = (): { kind: 'agent' | 'topic' | 'genre' | 'hub' | 'place'; agentType?: 'person' | 'organization' } | null => {
+    const name = property.shortName.replace(/^bf:/, '');
+    if (property.controlledVocab === 'genreForms') return { kind: 'genre' };
+    if (property.controlledVocab === 'organizations' || name === 'heldBy') return { kind: 'agent', agentType: 'organization' };
+    if (name === 'agent') return { kind: 'agent', agentType: 'person' };
+    if (RELATED_RESOURCE_FIELDS.has(name)) return { kind: 'hub' };
+    if (name === 'subject') return { kind: 'topic' };
+    if (name === 'originPlace' || name === 'place') return { kind: 'place' };
+    return null;
+  };
+  const newEntity = entityKindOf();
+
   const translateLabel = useTranslatedLabel();
 
   // The links between this record's own Work, Instance and Item are made by Moon itself; editing them here
@@ -703,6 +726,8 @@ function SinglePropertyRenderer({
           placeholder={property.inputHint || `Search ${property.label.toLowerCase()}...`}
           required={property.required}
           allowCustom
+          entityKind={newEntity?.kind}
+          agentType={newEntity?.agentType}
           isLight={isLight}
           note={isPrefilled ? (i18n.language === 'ar' ? 'افتراضي من LC' : 'LC default') : undefined}
           noteTitle={isPrefilled ? (i18n.language === 'ar'

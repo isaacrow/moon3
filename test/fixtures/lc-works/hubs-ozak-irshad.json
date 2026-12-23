@@ -1,0 +1,59 @@
+{
+ "q": "ozak irshad*",
+ "count": 1,
+ "pagesize": 10,
+ "start": 1,
+ "sortmethod": "rank",
+ "searchtype": "keyword",
+ "directory": "/resources/hubs/",
+ "hits": [
+  {
+   "suggestLabel": "Ozak, Muzaffer, 1916-1985. İrşad. Albanian",
+   "uri": "http://id.loc.gov/resources/hubs/727f82f1-cef4-386c-2938-75716ce6038d",
+   "aLabel": "Ozak, Muzaffer, 1916-1985. İrşad. Albanian",
+   "vLabel": "",
+   "sLabel": "",
+   "code": "",
+   "token": "727f82f1-cef4-386c-2938-75716ce6038d",
+   "rank": "10317",
+   "more": {
+    "marcKeys": [
+     "1001 $aOzak, Muzaffer,$d1916-1985.$tİrşad.$lAlbanian"
+    ],
+    "aaps": [
+     "Ozak, Muzaffer, 1916-1985. İrşad. Albanian"
+    ],
+    "varianttitles": [
+     "Irshad"
+    ],
+    "contributors": [
+     "Ozak, Muzaffer, 1916-1985"
+    ],
+    "rdftypes": [
+     "Work",
+     "Hub"
+    ],
+    "collections": [],
+    "languages": [
+     "Albanian"
+    ],
+    "identifiers": [
+     "n 2016022868",
+     "n 2016022868"
+    ],
+    "sources": [
+     "data found: Irshad, 2010",
+     "data found: verso t.p. (Original title: İrşad)"
+    ],
+    "notes": [
+     "verso t.p. (Original title: İrşad)",
+     "Created from auth.",
+     "040 $aDLC$beng$erda$cDLC"
+    ],
+    "lastmods": [
+     "2016-04-26"
+    ]
+   }
+  }
+ ]
+}

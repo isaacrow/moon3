@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { practiceCopy } from './utils/editorModes';
 import { useTranslation } from 'react-i18next';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { JCricketProvider } from './contexts/JCricketContext';
@@ -6,13 +7,22 @@ import { ThemeProvider, useTheme } from './contexts/ThemeContext';
 import { useThemeSafe } from './hooks/useThemeSafe';
 import { BIBFRAMEWork, BIBFRAMEInstance, BIBFRAMERecord } from './types/bibframe';
 import { LoginPage } from './components/LoginPage';
+import { safeReturn } from './utils/oneAccount';
 import { TopNavBar } from './components/TopNavBar';
+import { SECTIONS, SectionPage, SectionPath, runTask, sectionById, type SectionId, type Task } from './components/StudioSections';
 import { toast } from 'sonner';
+import { CirculationDesk, ExternalLoanSystem } from './components/CirculationDesk';
+import { AcquisitionsDesk } from './components/AcquisitionsDesk';
+import { ListsPage } from './components/ListsPage';
+import { LcWorksPage } from './components/LcWorksPage';
+import { LibraryRulesPage } from './components/LibraryRulesPage';
+import { QualityPage } from './components/QualityPage';
 import { Toaster } from './components/ui/sonner';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BASE_URI } from '../services/uriMintingService';
-import { getRecordById } from './utils/recordStorageBackend';
+import { getRecordById, getAllRecords } from './utils/recordStorageBackend';
 import { usePresenceHeartbeat } from './utils/usePresenceHeartbeat';
+import { materialStart, materialMetadata, type Material, type CarrierKind } from './utils/materialTypes';
 import './i18n/config';
 
 // Every screen loads on demand, so the login page doesn't download the editor.
@@ -22,14 +32,21 @@ const AuthorFinder = React.lazy(() => import('./components/AuthorFinder'));
 const RecordsGallery = React.lazy(() => import('./components/RecordsGallery').then(m => ({ default: m.RecordsGallery })));
 const SearchPage = React.lazy(() => import('./components/SearchPage').then(m => ({ default: m.SearchPage })));
 const ActivityLog = React.lazy(() => import('./components/ActivityLog').then(m => ({ default: m.ActivityLog })));
+const OpacVisitsCard = React.lazy(() => import('./components/OpacVisitsCard').then(m => ({ default: m.OpacVisitsCard })));
+const OpacInsightsCard = React.lazy(() => import('./components/OpacInsightsCard').then(m => ({ default: m.OpacInsightsCard })));
+const NewRecordChooser = React.lazy(() => import('./components/NewRecordChooser').then(m => ({ default: m.NewRecordChooser })));
+const EntitiesPage = React.lazy(() => import('./components/EntitiesPage').then(m => ({ default: m.EntitiesPage })));
+const ManuscriptsPage = React.lazy(() => import('./components/ManuscriptsPage').then(m => ({ default: m.ManuscriptsPage })));
 
 // Moon Studio (Wolf Moon) is the one editor. The tools around it: dashboard, author finder, record
 // list, search and audit log. The public OPAC is served by main.tsx / opac.html.
-type ViewMode = 'dashboard' | 'wolf-moon' | 'author-finder' | 'all-records' | 'search' | 'activity-log';
-const VIEW_MODES: ViewMode[] = ['dashboard', 'wolf-moon', 'author-finder', 'all-records', 'search', 'activity-log'];
+type ViewMode = 'dashboard' | 'wolf-moon' | 'author-finder' | 'all-records' | 'search' | 'activity-log' | 'entities'
+  | SectionId | 'new-record' | 'desk' | 'acq' | 'manuscripts' | 'lists' | 'lc-works' | 'library-rules' | 'quality';
+const VIEW_MODES: ViewMode[] = ['dashboard', 'wolf-moon', 'author-finder', 'all-records', 'search', 'activity-log', 'entities', 'new-record',
+  'acquisitions', 'technical', 'circulation', 'catalogue', 'desk', 'acq', 'manuscripts', 'lists', 'lc-works', 'library-rules', 'quality'];
 
 // Each screen has its own address, so a refresh or a shared link opens the same screen:
-// /dashboard/, /moon/ (Moon Studio), /records/, /search/, /authors/, /activity/.
+// /dashboard/, /moon/ (Moon Studio), /records/, /search/, /authors/, /activity/, /entities/.
 const VIEW_PATHS: Record<ViewMode, string> = {
   'dashboard': 'dashboard',
   'wolf-moon': 'moon',
@@ -37,6 +54,28 @@ const VIEW_PATHS: Record<ViewMode, string> = {
   'search': 'search',
   'author-finder': 'authors',
   'activity-log': 'activity',
+  'entities': 'entities',
+  // The four library sections (StudioSections.tsx), each with its own page.
+  'acquisitions': 'acquisitions',
+  'technical': 'technical',
+  'circulation': 'circulation',
+  'catalogue': 'catalogue',
+  // Technical services > New record: choose the kind of material, then print or electronic.
+  'new-record': 'new',
+  // Circulation > the loan desk (?tab=patrons|loans|holds|rules).
+  'desk': 'desk',
+  // Acquisitions (?tab=orders|subscriptions|invoices|vendors|funds).
+  'acq': 'acq',
+  // The Al-Qamar manuscripts catalogue: the Super Admin and Manuscripts accounts only.
+  'manuscripts': 'manuscripts',
+  // Lists of books, copies, loans, borrowers, orders and more (?tab=the kind of row).
+  'lists': 'lists',
+  // Technical services > Link works to LC (LC Works and Hubs, plan step A3).
+  'lc-works': 'lc-works',
+  // Technical services > Library rules at save (plan step H10).
+  'library-rules': 'library-rules',
+  // Technical services > Quality checks (plan step D3).
+  'quality': 'quality',
 };
 export const ROUTED_PATHS = Object.values(VIEW_PATHS);
 
@@ -57,8 +96,12 @@ function viewFromLocation(): ViewMode {
   return match || 'dashboard';
 }
 
-function urlFor(view: ViewMode, recordId?: string): string {
-  return `${siteRoot()}${VIEW_PATHS[view]}/${recordId ? `?record=${encodeURIComponent(recordId)}` : ''}`;
+function urlFor(view: ViewMode, recordId?: string, tab?: string): string {
+  const q = new URLSearchParams();
+  if (recordId) q.set('record', recordId);
+  if (tab) q.set('tab', tab);
+  const qs = q.toString();
+  return `${siteRoot()}${VIEW_PATHS[view]}/${qs ? `?${qs}` : ''}`;
 }
 
 function getMainTitle(node: any): string {
@@ -84,15 +127,17 @@ function ScreenLoading() {
 
 function CatalogApp() {
   const { darkMode, setDarkMode } = useTheme();
-  const { user } = useAuth();
+  const { user, isSuperAdmin } = useAuth();
+  const { i18n } = useTranslation();
+  const isAr = i18n.language !== 'en';
   // Lets the Super Admin see who is online and when each user was last here.
   usePresenceHeartbeat(user?.username);
   const [viewMode, setViewMode] = useState<ViewMode>(viewFromLocation);
 
   // Shows a screen and puts its address in the browser (Back/Forward and refresh follow it).
-  const navigate = (view: ViewMode, recordId?: string, replace = false) => {
+  const navigate = (view: ViewMode, recordId?: string, replace = false, tab?: string) => {
     setViewMode(view);
-    const url = urlFor(view, recordId);
+    const url = urlFor(view, recordId, tab);
     if (url !== window.location.pathname + window.location.search) {
       window.history[replace ? 'replaceState' : 'pushState'](null, '', url);
     }
@@ -206,13 +251,48 @@ function CatalogApp() {
     openInEditor({ ...(typeof data === 'object' ? data : {}), work: workData, instance: instanceData }, title);
   };
 
-  const handleNewRecord = () => {
+  // A new, empty record; with a material choice, its template and content, media and carrier are filled in.
+  const [newChoice, setNewChoice] = useState<{ template?: string; meta: ReturnType<typeof materialMetadata> } | null>(null);
+  const handleNewRecord = (material?: Material, carrier: CarrierKind = 'print') => {
     const newWorkId = `${BASE_URI}/work/${Date.now()}`;
-    setWork({ '@type': 'bf:Work', '@id': newWorkId });
-    setInstance({ '@type': 'bf:Instance', '@id': `${BASE_URI}/instance/${Date.now()}`, 'bf:instanceOf': { '@id': newWorkId } });
+    const start = material ? materialStart(material, carrier) : { work: {}, instance: {} };
+    setWork({ '@type': 'bf:Work', '@id': newWorkId, ...start.work });
+    setInstance({ '@type': 'bf:Instance', '@id': `${BASE_URI}/instance/${Date.now()}`, 'bf:instanceOf': { '@id': newWorkId }, ...start.instance });
     setCurrentRecord(null);
+    setNewChoice(material ? { template: material.templateId, meta: materialMetadata(material, carrier) } : null);
     navigate('wolf-moon');
   };
+  // The top bar's New record and the Technical services task open the chooser (?marc=1: then the MARC tab).
+  const chooseNewRecord = (marc = false) => {
+    setViewMode('new-record');
+    window.history.pushState(null, '', `${urlFor('new-record')}${marc ? '?marc=1' : ''}`);
+  };
+
+  // Practice (S22): /moon/?practice=<id> opens a copy of that published record (=1: one chosen at random);
+  // saves stay in this browser.
+  useEffect(() => {
+    const want = new URLSearchParams(window.location.search).get('practice');
+    if (viewMode !== 'wolf-moon' || !want) return;
+    (async () => {
+      let saved = want === '1' ? null : await getRecordById(want);
+      if (!saved) {
+        const all = await getAllRecords({ published: true }).catch(() => []);
+        saved = all.length ? all[Math.floor(Math.random() * all.length)] : null;
+      }
+      const record = (saved as any)?.record;
+      if (!record) { toast.error('No published record to practise on.'); return; }
+      const graph = record['@graph'];
+      const full = record.work && record.instance ? record : {
+        ...record, work: Array.isArray(graph) ? graph.find(isWorkNode) : null, instance: Array.isArray(graph) ? graph.find(isInstanceNode) : null,
+      };
+      if (!full.work || !full.instance) { toast.error('That record cannot be opened for practice.'); return; }
+      const copy = practiceCopy(full, (saved as any).id);
+      setWork(copy.work);
+      setInstance(copy.instance);
+      setCurrentRecord(copy);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Opening /moon/?record=… (a refresh or a shared link) reopens that saved record.
   useEffect(() => {
@@ -227,17 +307,36 @@ function CatalogApp() {
   }, []);
 
   const toDashboard = () => navigate('dashboard');
+  const runSectionTask = (task: Task) => runTask(task, {
+    view: (v, tab) => {
+      navigate(VIEW_MODES.includes(v as ViewMode) ? (v as ViewMode) : 'dashboard', undefined, false, tab);
+      // The desk reads its tab from the address; tell an open desk it changed.
+      if (v === 'desk' || v === 'acq' || v === 'lists') window.dispatchEvent(new PopStateEvent('popstate'));
+    },
+    newRecord: () => chooseNewRecord(false),
+    marcEditor: () => chooseNewRecord(true),
+  });
+  const currentSection = (SECTIONS.find((sec) => sec.id === viewMode)?.id
+    ?? (['wolf-moon', 'new-record', 'all-records', 'search', 'entities', 'author-finder', 'activity-log', 'lc-works', 'library-rules', 'quality'].includes(viewMode) ? 'technical'
+      : viewMode === 'desk' ? 'circulation' : viewMode === 'acq' ? 'acquisitions' : undefined)) as SectionId | undefined;
 
   const withNav = (content: React.ReactNode, className = '') => (
     <div className={`${darkMode ? 'dark' : ''} ${className}`}>
       <TopNavBar
         onDashboard={toDashboard}
-        onNewRecord={handleNewRecord}
+        onNewRecord={() => chooseNewRecord(false)}
         darkMode={darkMode}
         onToggleDarkMode={() => setDarkMode(!darkMode)}
         onOpenRecord={openRecordById}
+        currentSection={currentSection}
+        onOpenSection={(id) => navigate(id)}
+        onRunTask={runSectionTask}
       />
-      {content}
+      {currentSection && currentSection !== viewMode && (
+        <SectionPath isAr={isAr} sectionId={currentSection} taskView={viewMode} onOpenSection={(id) => navigate(id)} />
+      )}
+      {/* Each screen rises in when opened (styles/motion.css). */}
+      <div key={viewMode} className="moon-enter">{content}</div>
     </div>
   );
 
@@ -252,6 +351,8 @@ function CatalogApp() {
             initialWork={work}
             initialInstance={instance}
             initialRecord={currentRecord}
+            initialTemplate={newChoice?.template}
+            materialChoice={currentRecord ? null : newChoice?.meta}
             onRecordSaved={(storageId) => {
               // From now on a refresh reopens this record instead of an empty one.
               if (storageId) window.history.replaceState(null, '', urlFor('wolf-moon', storageId));
@@ -290,17 +391,113 @@ function CatalogApp() {
       screen = withNav(<RecordsGallery onLoadRecord={handleLoadRecordFromGallery} onEditRecord={handleLoadRecordFromGallery} />);
       break;
     case 'search':
-      screen = withNav(<SearchPage onLoadRecord={handleLoadRecord} onNewRecord={handleNewRecord} />);
+      screen = withNav(<SearchPage onLoadRecord={handleLoadRecord} onNewRecord={() => chooseNewRecord(false)} />);
       break;
     case 'activity-log':
       screen = withNav(<ActivityLog onClose={toDashboard} />);
+      break;
+    case 'entities':
+      screen = withNav(
+        <ErrorBoundary fallbackTitle="Entities Error" onReset={toDashboard}>
+          <EntitiesPage onBack={toDashboard} />
+        </ErrorBoundary>,
+        'liquid-glass-spatial-canvas min-h-screen'
+      );
+      break;
+    case 'new-record':
+      screen = withNav(
+        <NewRecordChooser
+          isAr={isAr}
+          marc={new URLSearchParams(window.location.search).get('marc') === '1'}
+          onStart={(material, carrier) => {
+            if (new URLSearchParams(window.location.search).get('marc') === '1') {
+              try { localStorage.setItem('moon-open-tab', 'marc-editor'); } catch { /* private window */ }
+            }
+            handleNewRecord(material, carrier);
+          }}
+        />,
+        'liquid-glass-spatial-canvas min-h-screen py-2'
+      );
+      break;
+    case 'desk':
+      screen = withNav(
+        <ErrorBoundary fallbackTitle="Loan desk" onReset={toDashboard}>
+          <CirculationDesk isAr={isAr} onOpenRecord={openRecordById} />
+        </ErrorBoundary>,
+        'liquid-glass-spatial-canvas min-h-screen py-2'
+      );
+      break;
+    case 'acq':
+      screen = withNav(
+        <ErrorBoundary fallbackTitle="Acquisitions" onReset={toDashboard}>
+          <AcquisitionsDesk isAr={isAr} onOpenRecord={openRecordById} onNewRecord={() => chooseNewRecord(false)} />
+        </ErrorBoundary>,
+        'liquid-glass-spatial-canvas min-h-screen py-2'
+      );
+      break;
+    case 'quality':
+      screen = withNav(
+        <ErrorBoundary fallbackTitle="Quality checks" onReset={toDashboard}>
+          <QualityPage isAr={isAr} onOpenRecord={openRecordById} onOpenEntities={() => navigate('entities')} />
+        </ErrorBoundary>,
+        'liquid-glass-spatial-canvas min-h-screen py-2'
+      );
+      break;
+    case 'library-rules':
+      screen = withNav(
+        <ErrorBoundary fallbackTitle="Library rules" onReset={toDashboard}>
+          <LibraryRulesPage isAr={isAr} />
+        </ErrorBoundary>,
+        'liquid-glass-spatial-canvas min-h-screen py-2'
+      );
+      break;
+    case 'lc-works':
+      screen = withNav(
+        <ErrorBoundary fallbackTitle="Link works to LC" onReset={toDashboard}>
+          <LcWorksPage isAr={isAr} onOpenRecord={openRecordById} />
+        </ErrorBoundary>,
+        'liquid-glass-spatial-canvas min-h-screen py-2'
+      );
+      break;
+    case 'lists':
+      screen = withNav(
+        <ErrorBoundary fallbackTitle="Lists" onReset={toDashboard}>
+          <ListsPage isAr={isAr} onOpenRecord={openRecordById} />
+        </ErrorBoundary>,
+        'liquid-glass-spatial-canvas min-h-screen py-2'
+      );
+      break;
+    case 'manuscripts':
+      screen = withNav(
+        <ErrorBoundary fallbackTitle="Manuscripts" onReset={toDashboard}>
+          <ManuscriptsPage isAr={isAr} />
+        </ErrorBoundary>,
+        'liquid-glass-spatial-canvas min-h-screen py-2'
+      );
+      break;
+    case 'acquisitions':
+    case 'technical':
+    case 'circulation':
+    case 'catalogue':
+      screen = withNav(
+        <SectionPage section={sectionById(viewMode)} isAr={isAr} isSuperAdmin={isSuperAdmin} onRun={runSectionTask}>
+          {viewMode === 'circulation' ? <ExternalLoanSystem isAr={isAr} /> : null}
+          {viewMode === 'catalogue' && isSuperAdmin ? (
+            <>
+              <OpacVisitsCard isAr={isAr} />
+              <OpacInsightsCard isAr={isAr} />
+            </>
+          ) : null}
+        </SectionPage>,
+        'liquid-glass-spatial-canvas min-h-screen py-2'
+      );
       break;
     default:
       screen = withNav(
         <Dashboard
           onNavigate={(view) => {
             // Opening Moon Studio from the dashboard always starts a new record, never the last one opened.
-            if (view === 'wolf-moon') handleNewRecord();
+            if (view === 'wolf-moon') chooseNewRecord(false);
             else navigate(VIEW_MODES.includes(view as ViewMode) ? (view as ViewMode) : 'dashboard');
           }}
           onLoadRecord={handleLoadRecord}
@@ -321,6 +518,12 @@ function AppContent({
 }) {
   const { isAuthenticated } = useAuth();
   const { darkMode, setDarkMode } = useThemeSafe();
+
+  // Signed in already and sent here from the catalogue's sign-in link: straight back to the page they came from.
+  const backTo = isAuthenticated ? safeReturn(new URLSearchParams(window.location.search).get('return'), window.location.origin) : null;
+  useEffect(() => {
+    if (backTo && !backTo.startsWith('/moon/')) window.location.replace(backTo);
+  }, [backTo]);
 
   // Everything except the public OPAC (routed in main.tsx) needs a signed-in user.
   if (!isAuthenticated) {

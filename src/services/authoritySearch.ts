@@ -6,6 +6,41 @@
 import { searchFAST, searchORCID, searchISNI } from './moreAuthorities';
 import { lookupIsbnEverywhere, normalizeIsbn, IsbnInfo, IsbnRecord, IsbnSource } from './isbnLookup';
 import { searchMoonAuthorities } from './moonAuthorities';
+import { sameNameScore } from './arabicNames';
+import { MOON_API, moonHeaders } from '../app/utils/moonApi';
+
+/**
+ * An Arabic query in ALA-LC romanization (LC's ScriptShifter, through Moon's server), so LC's files, which
+ * cannot be searched in Arabic script, are searched too. Empty when the service does not answer quickly.
+ */
+export async function romanizeQuery(query: string): Promise<string> {
+  if (!ARABIC_SCRIPT.test(query)) return '';
+  try {
+    const r = await fetch(`${MOON_API}/scriptshifter/trans`, {
+      method: 'POST',
+      headers: { ...moonHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lang: 'arabic', text: query.trim(), t_dir: 's2r', capitalize: 'first', options: {} }),
+      signal: AbortSignal.timeout(4000),
+    });
+    const d = r.ok ? await r.json() : null;
+    return typeof d?.output === 'string' ? d.output.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Person results best match first: Moon's own entities lead, then each result by how surely its name is the
+ * one searched (same ism-and-nasab chain, same known-by element …), compared in its own script (Arabic with
+ * the query, romanized with the query's romanization). Results keep their order otherwise.
+ */
+export function rankByName(results: AuthorityResult[], query: string, latin = ''): AuthorityResult[] {
+  const score = (r: AuthorityResult) => {
+    const q = ARABIC_SCRIPT.test(r.label) ? query : latin || query;
+    return (r.source === 'Moon' ? 2 : 0) + sameNameScore(q, r.label);
+  };
+  return results.map((r, i) => ({ r, i, s: score(r) })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.r);
+}
 
 export interface AuthorityResult {
   label: string;
@@ -14,6 +49,8 @@ export interface AuthorityResult {
   source: 'LOC' | 'VIAF' | 'Wikidata' | 'Local' | 'Moon' | 'FAST' | 'ORCID' | 'ISNI';
   type?: string;
   description?: string;
+  /** A Moon entity's links to the same thing in LC, VIAF, Wikidata … (so those results fold into it). */
+  sameAs?: string[];
 }
 
 export type LOCScheme =
@@ -145,6 +182,10 @@ export async function searchWikidata(query: string, type?: string): Promise<Auth
 /**
  * Combined authority search across all sources
  */
+/** One spelling of a link (no scheme, www or trailing slash; Wikidata /wiki/ as /entity/), as the server compares them. */
+export const linkKey = (u: string) => u.trim().toLowerCase()
+  .replace(/^https?:\/\/(www\.)?/, '').replace(/\/+$/, '').replace(/^wikidata\.org\/wiki\//, 'wikidata.org/entity/');
+
 export async function searchAllAuthorities(
   query: string,
   context: 'person' | 'organization' | 'subject' | 'genre' | 'place' | 'language' | 'holder' | 'work'
@@ -154,6 +195,10 @@ export async function searchAllAuthorities(
   try {
     // Parallel search across sources
     const searches: Promise<AuthorityResult[]>[] = [];
+    // Arabic script: LC is searched with the ALA-LC romanization (LC's own search cannot read Arabic).
+    const latin = ['person', 'organization', 'subject', 'place', 'work'].includes(context) ? await romanizeQuery(query) : '';
+    const LC_SCHEME: Record<string, LOCScheme> = { person: 'names', organization: 'names', subject: 'subjects', place: 'names', work: 'names' };
+    if (latin) searches.push(searchLOCAuthorities(latin, LC_SCHEME[context]));
 
     switch (context) {
       case 'person':
@@ -169,8 +214,8 @@ export async function searchAllAuthorities(
 
       case 'holder':
         // Holding institutions: MARC organization codes first, then name authorities.
-        searches.push(searchLOCAuthorities(query, 'organizations'));
         searches.push(searchMoonAuthorities(query, 'agent'));
+        searches.push(searchLOCAuthorities(query, 'organizations'));
         searches.push(searchLOCAuthorities(query, 'names'));
         searches.push(searchWikidata(query, 'item'));
         break;
@@ -183,6 +228,7 @@ export async function searchAllAuthorities(
         break;
 
       case 'genre':
+        searches.push(searchMoonAuthorities(query, 'genre'));
         searches.push(searchLOCAuthorities(query, 'genreForms'));
         searches.push(searchWikidata(query, 'item'));
         break;
@@ -200,7 +246,8 @@ export async function searchAllAuthorities(
         break;
 
       case 'work':
-        // Related works and instances: LC's BIBFRAME resources, then Wikidata.
+        // Related works: Moon's works (hubs), LC's BIBFRAME resources, then Wikidata.
+        searches.push(searchMoonAuthorities(query, 'hub'));
         searches.push(searchLOCAuthorities(query, 'works'));
         searches.push(searchWikidata(query, 'item'));
         break;
@@ -209,21 +256,31 @@ export async function searchAllAuthorities(
     const allResults = await Promise.all(searches);
     allResults.forEach(sourceResults => results.push(...sourceResults));
 
-    // Deduplicate by label and by URI (VIAF returns several name forms of one person)
+    const folded = foldMoonTwins(results);
+    return context === 'person' ? rankByName(folded, query, latin) : folded;
+  } catch (error) {
+    console.error('Authority search error:', error);
+    return [];
+  }
+}
+
+/**
+ * One result per thing: an outside result for something Moon already has (a Moon entity links to it) folds
+ * into the Moon entity, and results repeating a label or a URI are dropped (VIAF returns several name forms).
+ */
+export function foldMoonTwins(results: AuthorityResult[]): AuthorityResult[] {
+    const moonTwins = new Set(results.flatMap((r) => (r.source === 'Moon' ? r.sameAs || [] : [])).map(linkKey));
     const seen = new Set<string>();
     const seenUris = new Set<string>();
     return results.filter(r => {
       if (!r.label) return false;
+      if (r.source !== 'Moon' && r.uri && moonTwins.has(linkKey(r.uri))) return false;
       const labelLower = r.label.toLowerCase();
       if (seen.has(labelLower) || (r.uri && seenUris.has(r.uri))) return false;
       seen.add(labelLower);
       if (r.uri) seenUris.add(r.uri);
       return true;
     });
-  } catch (error) {
-    console.error('Authority search error:', error);
-    return [];
-  }
 }
 
 /**

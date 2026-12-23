@@ -5,6 +5,10 @@
  * 6XX and 856. Authority links travel as $0 and relator codes as $4.
  */
 import type { DataField, MarcField, MarcRecord, Subfield } from './marcRecord';
+import { nodeToEvent, eventsToMarc, type TransmissionEvent } from '../transmission';
+import { autoFill008 } from './marc008Auto';
+import { fromMarcKey } from './marcKey';
+import { conditionOf, ITEM_ACTIONS, MARK_KINDS } from '../specialVocab';
 
 const BF = 'http://id.loc.gov/ontologies/bibframe/';
 const all = (v: any): any[] => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]);
@@ -59,8 +63,33 @@ const LEADER_LEVEL: Record<string, string> = { mono: 'm', serl: 's', intg: 'i', 
 const ROLE_FIELDS: Record<string, [string, string]> = { 'bf:Person': ['00', '1'], 'bf:Family': ['00', '3'], 'bf:Organization': ['10', '2'], 'bf:Jurisdiction': ['10', '1'], 'bf:Meeting': ['11', '2'] };
 const PROVISION_IND2: Record<string, string> = { 'bf:Production': '0', 'bf:Publication': '1', 'bf:Distribution': '2', 'bf:Manufacture': '3' };
 
+/**
+ * The graph with references to its own nodes written out in place: a Work whose bf:title is
+ * {"@id": "_:b1"} gets the bf:Title node itself, as the fields below expect. The Work, Instance, Item and
+ * AdminMetadata stay references (they are the record's top-level resources), and a node is never written
+ * inside itself, so a loop cannot run forever.
+ */
+function inlineReferences(graph: any[]): any[] {
+  const byId = new Map(graph.filter((n) => typeof n?.['@id'] === 'string').map((n) => [n['@id'], n]));
+  const top = (n: any) => ['bf:Work', 'bf:Instance', 'bf:Item', 'bf:AdminMetadata'].some((t) => isA(n, t));
+  const walk = (v: any, path: Set<any>): any => {
+    if (Array.isArray(v)) return v.map((x) => walk(x, path));
+    if (!v || typeof v !== 'object') return v;
+    const keys = Object.keys(v);
+    if (keys.length === 1 && keys[0] === '@id') {
+      const target = byId.get(v['@id']);
+      if (target && !top(target) && !path.has(target)) return walk(target, new Set([...path, target]));
+      return v;
+    }
+    const out: any = {};
+    for (const [k, x] of Object.entries(v)) out[k] = k.startsWith('@') ? x : walk(x, new Set([...path, v]));
+    return out;
+  };
+  return graph.map((n) => walk(n, new Set([n])));
+}
+
 export function bibframeToMarc(doc: { '@graph': any[] }, options: { recordId?: string; now?: Date } = {}): MarcRecord {
-  const graph = doc['@graph'] || [];
+  const graph = inlineReferences(doc['@graph'] || []);
   const work = graph.find((n) => isA(n, 'bf:Work') && !get(n, 'expressionOf')) || graph.find((n) => isA(n, 'bf:Work')) || {};
   const instance = graph.find((n) => isA(n, 'bf:Instance')) || {};
   const item = graph.find((n) => isA(n, 'bf:Item')) || {};
@@ -110,8 +139,22 @@ export function bibframeToMarc(doc: { '@graph': any[] }, options: { recordId?: s
     if (isA(ident, 'bf:Lccn')) push(field('010', ' ', ' ', [sf('a', value)]));
     else if (isA(ident, 'bf:Isbn')) push(field('020', ' ', ' ', [sf('a', value)]));
     else if (isA(ident, 'bf:Issn')) push(field('022', ' ', ' ', [sf('a', value)]));
+    else if (isA(ident, 'bf:Local')) {
+      const agency = text(get(ident, 'assigner'));
+      push(field('035', ' ', ' ', [sf('a', agency ? `(${agency})${value}` : value)]));
+    } else {
+      const ind1 = { 'bf:Isrc': '0', 'bf:Upc': '1', 'bf:Ismn': '2', 'bf:Ean': '3', 'bf:Sici': '4' }[types(ident).find((t) => /^bf:(Isrc|Upc|Ismn|Ean|Sici)$/.test(t)) || ''] || '7';
+      const scheme = isA(ident, 'bf:Doi') ? 'doi' : isA(ident, 'bf:Hdl') ? 'hdl' : isA(ident, 'bf:Isni') ? 'isni' : text(get(ident, 'source'));
+      if (value && (ind1 !== '7' || scheme)) push(field('024', ind1, ' ', [sf('a', value), ind1 === '7' ? sf('2', scheme) : null]));
+    }
   }
+  // More than one language: all of them in 041 (the 008 holds the first).
+  const languages = all(get(work, 'language')).map((l) => codeIn(l, 'languages')).filter(Boolean);
+  if (languages.length > 1) push(field('041', '0', ' ', languages.map((l) => sf('a', l))));
   push(field('040', ' ', ' ', [sf('b', codeIn(get(admin, 'descriptionLanguage'), 'languages')), sf('e', codeIn(get(admin, 'descriptionConventions'), 'descriptionConventions'))]));
+  // Geographic area codes (MARC 043, padded to seven characters: "a-iq---"), from the Work's coverage.
+  const areas = [...new Set(all(get(work, 'geographicCoverage')).map((g) => codeIn(g, 'geographicAreas')).filter(Boolean))];
+  if (areas.length) push(field('043', ' ', ' ', areas.slice(0, 3).map((a) => sf('a', a.padEnd(7, '-')))));
   for (const c of all(get(work, 'classification'))) {
     const portion = text(get(c, 'classificationPortion'));
     if (isA(c, 'bf:ClassificationLcc')) push(field('050', ' ', '4', [sf('a', portion), sf('b', text(get(c, 'itemPortion')))]));
@@ -130,6 +173,35 @@ export function bibframeToMarc(doc: { '@graph': any[] }, options: { recordId?: s
     if (primary) has1xx = true;
     const roles = all(get(c, 'role'));
     const plain = (s: Subfield | null): PSub | null => (s ? [s[0], s[1]] : null);
+    // The name as it came from MARC (bflc:marcKey), when it is a name field and the name is in one script:
+    // its parts keep their subfields ($a $b $c $d $q …); roles and the link are added as usual.
+    const key = fromMarcKey(agent?.['bflc:marcKey']);
+    if (key && /^[1678](00|10|11)$/.test(key.tag)) {
+      const tag = `${primary ? '1' : '7'}${suffix}`;
+      const extra = [
+        ...roles.map((r) => sf('e', text(r) && !/^[a-z]{3}$/.test(text(r)) ? text(r) : '')).filter((s): s is Subfield => !!s),
+        ...[sf('0', uri(agent))].filter((s): s is Subfield => !!s),
+        ...roles.map((r) => sf('4', codeIn(r, 'relators'))).filter((s): s is Subfield => !!s),
+      ];
+      const alt = scripts(agent?.['rdfs:label'] ?? agent).alt;
+      if (!alt) { push({ tag, ind1: key.ind1 || ind1, ind2: ' ', subfields: [...key.subfields, ...extra] }); continue; }
+      // Also in Arabic script: the romanized field keeps its parts from the marcKey; in the 880 the parts after
+      // the name ($d dates …) are split off the end of the Arabic-script name where they are found there.
+      let rest = alt;
+      const tail: Subfield[] = [];
+      for (const [c, v] of [...key.subfields].reverse()) {
+        if (c === 'a') break;
+        const core = v.replace(/[\s.,:;،]+$/u, '').trim();
+        const at = core ? rest.lastIndexOf(core) : -1;
+        if (at <= 0 || rest.slice(at + core.length).replace(/[\s\u200f.,:;،]/gu, '')) break;
+        tail.unshift([c, rest.slice(at).trim()]);
+        rest = rest.slice(0, at).trimEnd();
+      }
+      const n = String(++linkCount).padStart(2, '0');
+      push({ tag, ind1: key.ind1 || ind1, ind2: ' ', subfields: [['6', `880-${n}`], ...key.subfields, ...extra] });
+      push({ tag: '880', ind1: key.ind1 || ind1, ind2: ' ', subfields: [['6', `${tag}-${n}/(3/r`], ['a', rest], ...tail, ...extra] });
+      continue;
+    }
     pfield(`${primary ? '1' : '7'}${suffix}`, ind1, ' ', [
       ps('a', agent),
       ...roles.map((r) => plain(sf('e', text(r) && !/^[a-z]{3}$/.test(text(r)) ? text(r) : ''))),
@@ -148,6 +220,17 @@ export function bibframeToMarc(doc: { '@graph': any[] }, options: { recordId?: s
     ps('p', get(title, 'partName')),
     ps('c', get(instance, 'responsibilityStatement')),
   ]);
+  // Variant and parallel titles (246), the second indicator from the variant's type.
+  const VARTYPE_IND2: Record<string, string> = { por: '0', dis: '2', cov: '4', atp: '5', cap: '6', run: '7', spi: '8' };
+  for (const v of all(get(instance, 'title')).filter((x) => isA(x, 'bf:VariantTitle') || isA(x, 'bf:ParallelTitle'))) {
+    const vt = types(v).map((t) => (t.match(/vartitletype\/(\w+)$/) || [])[1]).find(Boolean) || '';
+    const ind2 = isA(v, 'bf:ParallelTitle') ? '1' : VARTYPE_IND2[vt] ?? ' ';
+    const kind = text(get(v, 'variantType'));
+    pfield('246', ind2 === ' ' && kind ? '1' : '3', ind2, [
+      kind && ind2 === ' ' ? (['i', `${kind}:`] as PSub) : null,
+      ps('a', get(v, 'mainTitle')), ps('b', get(v, 'subtitle')), ps('n', get(v, 'partNumber')), ps('p', get(v, 'partName')),
+    ]);
+  }
   pfield('250', ' ', ' ', [ps('a', get(instance, 'editionStatement'))]);
   for (const p of provisions) {
     const ind2 = PROVISION_IND2[types(p).find((t) => PROVISION_IND2[t] !== undefined) || 'bf:Publication'];
@@ -157,7 +240,12 @@ export function bibframeToMarc(doc: { '@graph': any[] }, options: { recordId?: s
       ps('c', text(get(p, 'date')) || text(p['bflc:simpleDate'])),
     ]);
   }
-  push(field('300', ' ', ' ', [sf('a', texts(get(instance, 'extent')).join(' ; ')), sf('c', text(get(instance, 'dimensions')))]));
+  // ISBD punctuation gives the subfields back: '180 pages : illustrations' is $a 180 pages : $b illustrations.
+  const extent = texts(get(instance, 'extent')).join(' ; ');
+  const colon = extent.indexOf(' : ');
+  push(field('300', ' ', ' ', colon > 0
+    ? [sf('a', extent.slice(0, colon) + ' :'), sf('b', extent.slice(colon + 3)), sf('c', text(get(instance, 'dimensions')))]
+    : [sf('a', extent), sf('c', text(get(instance, 'dimensions')))]));
   const rda = (tag: string, v: any, vocab: string, source: string) => {
     for (const x of all(v)) push(field(tag, ' ', ' ', [sf('a', text(x) || codeIn(x, vocab)), sf('b', codeIn(x, vocab)), sf('2', source), sf('0', uri(x))]));
   };
@@ -167,28 +255,169 @@ export function bibframeToMarc(doc: { '@graph': any[] }, options: { recordId?: s
   // A series statement given in both scripts is one series with an 880; otherwise one 490 per statement.
   const series = get(instance, 'seriesStatement');
   if (scripts(series).alt) pfield('490', '0', ' ', [ps('a', series)]);
-  else for (const s of texts(series)) push(field('490', '0', ' ', [sf('a', s)]));
+  // 'Series ; 7' is $a Series ; $v 7 (the last ' ; ' parts the volume from the title).
+  else for (const s of texts(series)) {
+    const semi = s.lastIndexOf(' ; ');
+    push(field('490', '0', ' ', semi > 0 ? [sf('a', s.slice(0, semi) + ' ;'), sf('v', s.slice(semi + 3))] : [sf('a', s)]));
+  }
 
   // ---- Notes ----
-  for (const n of [...all(get(work, 'note')), ...all(get(instance, 'note'))]) push(field('500', ' ', ' ', [sf('a', text(n))]));
+  // Typed notes go to their own fields (546 language, 588 source of description, 586 awards); the rest are 500.
+  const NOTE_TAG: Record<string, string> = { language: '546', 'description source': '588', awards: '586' };
+  for (const n of [...all(get(work, 'note')), ...all(get(instance, 'note'))]) {
+    const noteType = text(get(n, 'noteType')).toLowerCase();
+    push(field(NOTE_TAG[noteType] || '500', ' ', ' ', [sf('a', text(n))]));
+  }
+  for (const d of all(get(work, 'dissertation'))) {
+    push(field('502', ' ', ' ', [sf('a', text(d['rdfs:label'])), sf('b', text(get(d, 'degree'))), sf('c', text(get(d, 'grantingInstitution'))), sf('d', text(get(d, 'date')))]));
+  }
+  for (const s of all(get(instance, 'supplementaryContent'))) {
+    if (/bibliograph/i.test(`${uri(s)} ${text(s['rdfs:label'])}`)) push(field('504', ' ', ' ', [sf('a', text(get(s, 'note')) || text(s))]));
+  }
+  for (const p of all(get(instance, 'usageAndAccessPolicy'))) push(field(isA(p, 'bf:UsePolicy') ? '540' : '506', ' ', ' ', [sf('a', text(p))]));
   for (const s of all(get(work, 'summary'))) push(field('520', ' ', ' ', [sf('a', text(s))]));
+  // Contents and audience, as LC's bibframe2marc writes them.
+  for (const t of [...all(get(work, 'tableOfContents')), ...all(get(instance, 'tableOfContents'))]) push(field('505', '0', ' ', [sf('a', text(t))]));
+  for (const a of all(get(work, 'intendedAudience'))) push(field('521', ' ', ' ', [sf('a', text(a))]));
 
   // ---- Subjects and genre (LCSH / LCGFT when the link says so) ----
   for (const s of all(get(work, 'subject'))) {
     const node = resolve(s, graph);
     const link = uri(node);
     const lcsh = /id\.loc\.gov\/authorities\/(subjects|names)\//.test(link);
+    if (/^uncontrolled$/i.test(text(get(node, 'source')))) { push(field('653', ' ', ' ', [sf('a', text(node))])); continue; }
+    if (isA(node, 'bf:Temporal')) { push(field('648', ' ', lcsh ? '0' : '4', [sf('a', text(node)), sf('0', link)])); continue; }
     const tag = isA(node, 'bf:Place') ? '651' : isA(node, 'bf:Person') ? '600' : isA(node, 'bf:Organization') ? '610' : '650';
+    // The heading as it came from MARC: its subdivisions keep their subfields ($x $y $z $v).
+    const key = fromMarcKey(node?.['bflc:marcKey']);
+    if (key && /^6\d\d$/.test(key.tag)) {
+      push({ tag: key.tag, ind1: key.ind1, ind2: key.ind2, subfields: [...key.subfields, ...[sf('0', link)].filter((x): x is Subfield => !!x)] });
+      continue;
+    }
     push(field(tag, tag === '600' ? '1' : tag === '610' ? '2' : ' ', lcsh ? '0' : '4', [sf('a', text(node)), sf('0', link)]));
   }
   for (const g of all(get(work, 'genreForm'))) {
     const node = resolve(g, graph);
     const link = uri(node);
     const lcgft = /authorities\/genreForms\//.test(link);
+    const gkey = fromMarcKey(node?.['bflc:marcKey']);
+    if (gkey && gkey.tag === '655') { push({ tag: '655', ind1: gkey.ind1, ind2: gkey.ind2, subfields: [...gkey.subfields, ...[sf('0', link)].filter((x): x is Subfield => !!x)] }); continue; }
     push(field('655', ' ', lcgft ? '7' : '4', [sf('a', text(node)), lcgft ? sf('2', 'lcgft') : null, sf('0', link)]));
   }
 
+  // Series the Work belongs to (830), from its series relations, with the volume ($v) and the series' URI.
+  for (const rel of all(get(work, 'relation'))) {
+    if (!/relationship\/series$|^series$/.test(uri(get(rel, 'relationship')) || text(get(rel, 'relationship')))) continue;
+    const hub = resolve(get(rel, 'associatedResource'), graph);
+    const skey = fromMarcKey(hub?.['bflc:marcKey']);
+    if (skey && /^8(00|10|11|30)$/.test(skey.tag)) { push({ ...skey, subfields: [...skey.subfields, ...[sf('1', uri(hub))].filter((x): x is Subfield => !!x)] }); continue; }
+    const name = text(get(get(hub, 'title'), 'mainTitle')) || text(hub?.['bflc:aap']);
+    push(field('830', ' ', '0', [sf('a', name), sf('v', text(get(rel, 'seriesEnumeration'))), sf('1', uri(hub))]));
+  }
+
+  // Works named in fields, as they came from MARC (bflc:marcKey): the Work this one expresses (130 / 240),
+  // related and contained works (7XX $t, 730). A Work made in Moon has no such key and is not written here.
+  const named = [
+    ...all(get(work, 'expressionOf')),
+    ...all(get(work, 'relation')).filter((rel) => !/relationship\/series$|^series$/.test(uri(get(rel, 'relationship')) || text(get(rel, 'relationship')))).map((rel) => get(rel, 'associatedResource')),
+    ...all(get(work, 'hasPart')),
+  ];
+  for (const h of named) {
+    const hub = resolve(h, graph);
+    const key = fromMarcKey(hub?.['bflc:marcKey']);
+    if (!key || !/^(130|240|7(00|10|11|30))$/.test(key.tag)) continue;
+    push({ ...key, subfields: [...key.subfields, ...[sf('1', uri(hub))].filter((x): x is Subfield => !!x)] });
+  }
+  // Works contained in this volume entered in Moon (a majmūʿ, S12): an analytical added entry for each,
+  // 700 _2 $a author $t title, or 740 02 $a title when no author is given (as LC's bibframe2marc does).
+  for (const h of all(get(work, 'hasPart'))) {
+    const part = resolve(h, graph);
+    if (!part || typeof part !== 'object' || part['bflc:marcKey']) continue;
+    const title = get(get(part, 'title'), 'mainTitle') ?? part['rdfs:label'];
+    if (!text(title)) continue;
+    const agent = resolve(get(all(get(part, 'contribution'))[0], 'agent'), graph);
+    const link = sf('0', uri(agent));
+    if (agent && text(agent)) pfield('700', '1', '2', [ps('a', agent), ps('t', title), link ? [link[0], link[1]] : null]);
+    else pfield('740', '0', '2', [ps('a', title)]);
+  }
+
+  // The Work this Instance is an instance of, by its URI (758), as LC's bibframe2marc writes it.
+  const workUri = typeof work['@id'] === 'string' && /^https?:\/\//.test(work['@id']) ? work['@id'] : '';
+  if (workUri) push(field('758', ' ', ' ', [sf('4', 'http://id.loc.gov/ontologies/bibframe/instanceOf'), sf('a', text(get(work, 'title'))), sf('1', workUri)]));
   for (const loc of all(get(item, 'electronicLocator'))) push(field('856', '4', '0', [sf('u', uri(loc) || text(loc))]));
 
-  return { leader, fields };
+  // A manuscript's notes recorded as events on its copies (ijāzah, samāʿ, ownership, waqf …): 561 and 500
+  // notes and a 700 for each person, placed among the other fields by tag (880s stay where they are).
+  const events = graph.filter((n) => isA(n, 'bf:Item')).flatMap((n) => all(n['moon:transmission']).map(nodeToEvent).filter((e): e is TransmissionEvent => !!e));
+  for (const f of eventsToMarc(events)) {
+    const at = fields.findIndex((x) => x.tag > f.tag && x.tag !== '880');
+    if (at < 0) fields.push(f); else fields.splice(at, 0, f);
+  }
+  // Each copy's physical description (ARM, S24): 563 binding, 583 actions (digitised, condition reviewed,
+  // retention committed …) with the copy's condition in the review, 590 for its seals and marks; $3 names the copy.
+  for (const node of graph.filter((n) => isA(n, 'bf:Item'))) {
+    const d = conditionOf(node);
+    const copy = text(node['bf:shelfMark']) || text(node['bf:enumerationAndChronology']);
+    const which = copy ? [sf('3', copy)] : [];
+    const out: Array<MarcField | null> = [];
+    if (d.binding) out.push(field('563', ' ', ' ', [...which, sf('a', d.binding)]));
+    for (const a of d.actions || []) {
+      const label = ITEM_ACTIONS.find((x) => x.id === a.kind)?.en.toLowerCase() || a.kind;
+      out.push(field('583', '1', ' ', [...which, sf('a', label), sf('c', a.date || ''), sf('k', a.by || ''),
+        sf('l', a.kind === 'condition-reviewed' ? d.condition || '' : ''), sf('z', a.note || '')]));
+    }
+    if (d.condition && !(d.actions || []).some((a) => a.kind === 'condition-reviewed')) out.push(field('583', '1', ' ', [...which, sf('a', 'condition reviewed'), sf('l', d.condition)]));
+    for (const m of d.marks || []) {
+      const kind = MARK_KINDS.find((x) => x.id === m.kind)?.en || m.kind;
+      out.push(field('590', ' ', ' ', [...which, sf('a', `${kind}: ${m.text}${m.place ? ` (${m.place})` : ''}`)]));
+    }
+    for (const f of out) {
+      if (!f) continue;
+      const at = fields.findIndex((x) => x.tag > f.tag && x.tag !== '880');
+      if (at < 0) fields.push(f); else fields.splice(at, 0, f);
+    }
+  }
+
+  // Fields kept from MARC that Moon maps only in part (020, 250, 502, 505): the kept field takes the place of
+  // Moon's own when it still says the same (its words, punctuation aside); if the record was edited since,
+  // Moon's own stays. Compared on the subfields Moon maps.
+  // A pre-RDA 260 takes the place of the 264 Moon writes for it. The field keeps Moon's own link to its 880
+  // ($6), and that 880 is told the field's tag.
+  const PART = /^(020|082|250|260|502|505|856)$/;
+  const WRITTEN_AS: Record<string, string> = { '260': '264' };
+  const MAPPED_CODES: Record<string, RegExp> = { '020': /a/, '082': /a/, '250': /a/, '260': /[abc]/, '264': /[abc]/, '502': /a/, '505': /[agrt]/, '856': /u/ };
+  const words = (f: DataField) => f.subfields.filter(([c]) => MAPPED_CODES[f.tag].test(c)).map(([, v]) => v.replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase()).sort().join('|'); // in any order
+  const keptAll = all(instance['moonext:marcField']).map(fromMarcKey).filter((x): x is DataField => !!x);
+  const replaced = new Set<number>();
+  for (const k of keptAll.filter((x) => PART.test(x.tag))) {
+    const as = WRITTEN_AS[k.tag] || k.tag;
+    const at = fields.findIndex((x, i) => !replaced.has(i) && x.tag === as && 'subfields' in x && words(x as DataField) === words(k));
+    if (at < 0) continue;
+    replaced.add(at);
+    const ownLink = (fields[at] as DataField).subfields.find(([c]) => c === '6');
+    const subfields = k.subfields.filter(([c]) => c !== '6');
+    fields[at] = { ...k, subfields: ownLink ? [ownLink, ...subfields] : subfields };
+    const n = ownLink?.[1].match(/^880-(\d+)/)?.[1];
+    const alt = n ? fields.find((x) => x.tag === '880' && 'subfields' in x && x.subfields.some(([c, v]) => c === '6' && v.startsWith(`${as}-${n}`))) as DataField | undefined : undefined;
+    if (alt) alt.subfields = alt.subfields.map(([c, v]) => (c === '6' ? [c, k.tag + v.slice(3)] : [c, v]) as Subfield);
+  }
+
+  // Fields kept from MARC that Moon has no BIBFRAME for (moonext:marcField), placed among the others by tag.
+  for (const f of keptAll.filter((x) => !PART.test(x.tag))) {
+    if (fields.some((x) => x.tag === f.tag && 'subfields' in x && JSON.stringify(x.subfields) === JSON.stringify(f.subfields))) continue;
+    const at = fields.findIndex((x) => x.tag > f.tag && x.tag !== '880');
+    if (at < 0) fields.push(f); else fields.splice(at, 0, f);
+  }
+
+  // The 008 filled from what the record says (dates, place, illustrations, contents, index, literary form,
+  // language), as the MARC editor fills it, so FOLIO and other systems get a coded 008, not one left blank.
+  // A language or country taken from the BIBFRAME above stays. Leader/18: RDA records carry ISBD punctuation.
+  const at008 = fields.findIndex((f) => f.tag === '008');
+  if (at008 >= 0) {
+    const keep = new Set<number>([0, 1, 2, 3, 4, 5, ...(lang !== 'und' ? [35, 36, 37] : []), ...(country !== 'xx' ? [15, 16, 17] : [])]);
+    const f008 = fields[at008] as { tag: string; data: string };
+    f008.data = autoFill008(f008.data, { leader, fields }, keep, now).value;
+  }
+  const rdaRecord = fields.some((f) => f.tag === '040' && 'subfields' in f && f.subfields.some(([c, v]) => c === 'e' && v === 'rda'));
+  return { leader: rdaRecord ? leader.slice(0, 18) + 'i' + leader.slice(19) : leader, fields };
 }

@@ -16,9 +16,11 @@
  */
 
 import { AISuggestionProfile, saveAuthorityProfileToMoonSystem } from './authorFinderService';
-import { getAllRecords, getDeletedRecordIds } from '../app/utils/recordStorageBackend';
-import { nodeToCopy, hasCopyData } from './itemCopies';
-import { realLocExamples } from '../app/utils/realLocExamples';
+// The catalogue's record reader and the works it makes are shared with the server (opacWork.tsx).
+import { workFromRecord, entityIri, normalizeArabic, type EntityKind, type OpacPersonEntity, type OpacSubjectEntity, type OpacPublisherEntity, type OpacInstanceEntity, type OpacBibframeRelation, type OpacHoldingItem, type OpacWorkEntity } from '../../supabase/functions/server/opacWork.tsx';
+export { normalizeArabic };
+export type { EntityKind, OpacPersonEntity, OpacSubjectEntity, OpacPublisherEntity, OpacInstanceEntity, OpacBibframeRelation, OpacHoldingItem, OpacWorkEntity };
+import { getAllRecords } from '../app/utils/recordStorageBackend';
 import { FOLIO_ENABLED, VUFIND_ENABLED } from '../app/utils/integrations';
 import { buildW3CJsonLd, BIBFRAME_JSONLD_CONTEXT } from './w3cJsonLdBuilder';
 import { finishForExport } from './bibframeNormalizer';
@@ -46,9 +48,8 @@ export function getCatalogBaseUri(): string {
   return 'https://catalog.moonlib.org/entity';
 }
 
-export function getEntityIri(type: 'work' | 'instance' | 'item' | 'agent' | 'subject' | 'publisher', id: string): string {
-  const cleanId = encodeURIComponent(id.replace(/^[a-z]+-/, ''));
-  return `${getCatalogBaseUri()}/${type}/${cleanId}`;
+export function getEntityIri(type: EntityKind, id: string): string {
+  return entityIri(getCatalogBaseUri(), type, id);
 }
 
 export function resolveWorkCover(work: { coverUrl?: string; title?: string; id?: string }): string {
@@ -61,21 +62,9 @@ export function resolveWorkCover(work: { coverUrl?: string; title?: string; id?:
 // TEXT NORMALIZATION & UNICODE HELPERS
 // =========================================================================
 
-/**
- * Normalizes Arabic text for diacritic-insensitive, hamza-insensitive searching
- */
-export function normalizeArabic(text: string): string {
-  if (!text) return '';
-  return text
-    .toLowerCase()
-    .replace(/[\u064B-\u065F\u0670]/g, '') // remove tashkeel / harakat
-    .replace(/[إأآا]/g, 'ا') // normalize alef variants
-    .replace(/[يى]/g, 'ي') // normalize yaa / alef maksura
-    .replace(/[ة]/g, 'ه') // normalize taa marbuta
-    .replace(/\u0640/g, '') // remove tatweel / kashida
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+import { allWordsIn, entityNamesOf, matchWork, wordsFound, fuzzyMatchWork } from '../opac/searchIndex';
+import { isSameRecord } from '../opac/sameRecord';
+import { catalogueWorks, searchHits, settleHoldings, partialMatches as sharedPartialMatches } from '../../supabase/functions/server/opacResults.tsx';
 
 /** Language facet: MARC language code -> count of works, labelled as the works label their language. */
 function languageFacets(works: { language?: string; languageLabel?: string }[]): { value: string; label: string; count: number }[] {
@@ -106,163 +95,6 @@ export interface OpacAdvancedSearchParams {
   pageSize?: number;
 }
 
-export interface OpacPersonEntity {
-  id: string;
-  uri: string;
-  canonicalMoonUri: string;
-  name: string;
-  nameArabic: string;
-  nameEnglish?: string;
-  birthDate?: string;
-  deathDate?: string;
-  lifespan?: string;
-  role: string;
-  viafUri?: string;
-  locUri?: string;
-  isniUri?: string;
-  wikidataId?: string;
-  bioArabic?: string;
-  bioEnglish?: string;
-  disciplines?: string[];
-  affiliation?: string;
-  city?: string;
-  avatarUrl?: string;
-  worksCount: number;
-  workIds: string[];
-  suggestedWorks?: string[];
-}
-
-export interface OpacSubjectEntity {
-  id: string;
-  uri: string;
-  label: string;
-  labelEnglish?: string;
-  scheme: 'lcsh' | 'fast' | 'arabic-authority' | 'dewey';
-  notationDdc?: string;
-  notationLcc?: string;
-  broader?: string;
-  narrower?: string[];
-  related?: string[];
-  worksCount: number;
-  workIds: string[];
-}
-
-export interface OpacPublisherEntity {
-  id: string;
-  name: string;
-  city?: string;
-  country?: string;
-  worksCount: number;
-  workIds: string[];
-}
-
-export interface OpacInstanceEntity {
-  id: string;
-  uri: string;
-  title: string;
-  subtitle?: string;
-  workId: string;
-  workTitle: string;
-  publisher?: string;
-  publicationPlace?: string;
-  publicationYear?: string;
-  extent?: string;
-  dimensions?: string;
-  isbn?: string;
-  carrierType?: string;
-  mediaType?: string;
-  issuance?: string;
-  callNumber?: string;
-  shelfLocation?: string;
-  holdingStatus?: 'available' | 'checked_out' | 'paged' | 'reference_only' | 'digital_access' | 'not_connected';
-  folioInstanceId?: string;
-  folioHrid?: string;
-  coverUrl?: string;
-  items?: OpacHoldingItem[];
-}
-
-export interface OpacBibframeRelation {
-  predicate: string;
-  predicateLabel: string;
-  targetTitle: string;
-  targetUri?: string;
-  targetType?: string;
-  details?: string;
-}
-
-export interface OpacHoldingItem {
-  id: string;
-  uri?: string;
-  instanceId?: string;
-  folioInstanceId?: string;
-  heldBy?: string;
-  shelfMark?: string;
-  barcode?: string;
-  copyNumber?: string;
-  immediateAcquisition?: string;
-  acquisitionSource?: string;
-  extent?: string;
-  dimensions?: string;
-  notation?: string;
-  notes?: string[];
-  status?: 'available' | 'checked_out' | 'paged' | 'reference_only' | 'digital_access' | 'not_connected';
-  dueDate?: string;
-  patronName?: string;
-  accessUrl?: string;
-  /** Placeholder copy the OPAC made up for display because the record has no holdings; never exported. */
-  synthetic?: boolean;
-}
-
-export interface OpacWorkEntity {
-  id: string;
-  uri: string;
-  canonicalMoonUri: string;
-  title: string;
-  subtitle?: string;
-  language: string;
-  languageLabel: string;
-  summaryArabic?: string;
-  summaryEnglish?: string;
-  originDate?: string;
-  era?: string;
-  coverUrl?: string;
-  genreForm?: string[];
-  classificationDdc?: string;
-  classificationLcc?: string;
-  matchReason?: string;
-  
-  // Linked Entities
-  primaryCreator: OpacPersonEntity;
-  contributors: OpacPersonEntity[];
-  subjects: OpacSubjectEntity[];
-  instances: OpacInstanceEntity[];
-  publisher?: OpacPublisherEntity;
-  
-  // Rich BIBFRAME & Manuscript Linked Data
-  expressionOfHub?: { uri: string; label: string };
-  series?: string;
-  tableOfContents?: string;
-  notes?: string[];
-  incipit?: string; // أوله
-  explicit?: string; // آخره
-  extent?: string;
-  dimensions?: string;
-  notation?: string;
-  adminMetadata?: string;
-  relatedWorks?: OpacBibframeRelation[];
-  holdingItems?: OpacHoldingItem[];
-  rawBibframeTriples?: Array<{ subject: string; predicate: string; object: string; objectUri?: string }>;
-
-  // Raw Data & Source
-  source: 'wolf-moon' | 'moon-bibframe' | 'moon-engine' | 'national-authority' | 'seed';
-  catalogingInterface?: string;
-  createdAt: string;
-  modifiedAt: string;
-  document?: any;
-  turtleRdf?: string;
-  marc21?: string;
-}
-
 export interface OpacFacets {
   types: { value: string; label: string; count: number }[];
   formats: { value: string; label: string; count: number }[];
@@ -278,690 +110,6 @@ export interface OpacFacets {
 // SEED LINKED DATA (Rich Benchmark Iraqi & International Works)
 // =========================================================================
 
-const SEED_WORKS: OpacWorkEntity[] = [
-  {
-    id: 'work-wardi-mahzala',
-    uri: getEntityIri('work', 'work-wardi-mahzala'),
-    canonicalMoonUri: 'moon:work:wardi:mahzala:1955',
-    title: 'مهزلة العقل البشري',
-    subtitle: 'محاولة في التحليل الاجتماعي والنفسي للمجتمع العراقي',
-    language: 'ara',
-    languageLabel: 'العربية (Arabic)',
-    summaryArabic: 'دراسة اجتماعية وفلسفية رائدة للدكتور علي الوردي، تتناول ازدواجية الشخصية في المجتمع العراقي والصراع بين البداوة والحضارة ودور التناقضات الاجتماعية في صياغة الفكر العربي.',
-    summaryEnglish: 'A seminal sociological treatise by Dr. Ali Al-Wardi analyzing the dualism of the Iraqi personality and the conflict between nomadism (Bedouin values) and urban civilization.',
-    originDate: '1955',
-    era: 'منتصف القرن العشرين (1955)',
-    genreForm: ['دراسة اجتماعية', 'فلسفة اجتماعية', 'علم الاجتماع العراقي'],
-    classificationDdc: '301.09567',
-    classificationLcc: 'HN667 .W37 1955',
-    primaryCreator: {
-      id: 'person-ali-wardi',
-      uri: getEntityIri('agent', 'person-ali-wardi'),
-      canonicalMoonUri: 'moon:person:ali-al-wardi:1913-1995',
-      name: 'علي الوردي',
-      nameArabic: 'د. علي الوردي',
-      nameEnglish: 'Ali Al-Wardi',
-      birthDate: '1913',
-      deathDate: '1995',
-      lifespan: '1913 – 1995',
-      role: 'Author (مؤلف)',
-      avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-      viafUri: 'https://viaf.org/viaf/34551189',
-      locUri: 'http://id.loc.gov/authorities/names/n82027914',
-      isniUri: 'https://isni.org/isni/0000000121274381',
-      wikidataId: 'Q6406143',
-      bioArabic: 'رائد علم الاجتماع في العراق والوطن العربي، حاصل على الدكتوراه من جامعة تكساس أوستن 1950، صاحب أطروحة ازدواج الشخصية وصراع البداوة والحضارة.',
-      bioEnglish: 'Pioneering Iraqi sociologist and intellectual who earned his doctorate from UT Austin in 1950, renowned for his theory on social dualism in Iraq.',
-      disciplines: ['علم الاجتماع', 'الفكر العربي الحديث', 'فلسفة التاريخ'],
-      affiliation: 'جامعة بغداد - قسم علم الاجتماع',
-      city: 'بغداد (الكاظمية)',
-      worksCount: 2,
-      workIds: ['work-wardi-mahzala', 'work-wardi-lamahat']
-    },
-    contributors: [],
-    subjects: [
-      {
-        id: 'subj-iraq-sociology',
-        uri: getEntityIri('subject', 'subj-iraq-sociology'),
-        label: 'علم الاجتماع -- العراق',
-        labelEnglish: 'Sociology -- Iraq',
-        scheme: 'lcsh',
-        notationDdc: '301.09567',
-        broader: 'العلوم الاجتماعية والتاريخ',
-        worksCount: 2,
-        workIds: ['work-wardi-mahzala', 'work-wardi-lamahat']
-      },
-      {
-        id: 'subj-dual-personality',
-        uri: getEntityIri('subject', 'subj-dual-personality'),
-        label: 'ازدواج الشخصية -- دراسات نفسية واجتماعية',
-        labelEnglish: 'Social psychology -- Arab countries',
-        scheme: 'fast',
-        notationDdc: '302',
-        broader: 'علم النفس الاجتماعي',
-        worksCount: 1,
-        workIds: ['work-wardi-mahzala']
-      }
-    ],
-    instances: [
-      {
-        id: 'inst-wardi-mahzala-1',
-        uri: getEntityIri('instance', 'inst-wardi-mahzala-1'),
-        title: 'مهزلة العقل البشري',
-        subtitle: 'الطبعة الأولى الأصلية',
-        workId: 'work-wardi-mahzala',
-        workTitle: 'مهزلة العقل البشري',
-        publisher: 'مطبعة الرابطة - بغداد',
-        publicationPlace: 'بغداد، العراق',
-        publicationYear: '1955',
-        extent: '280 صفحة ؛ 21 سم',
-        isbn: '978-9953-36-810-0',
-        carrierType: 'مجلد ورقي (Print Volume)',
-        mediaType: 'unmediated (بصري مباشر)',
-        callNumber: 'DS79.65 .W37 1955',
-        shelfLocation: 'قسم المراجع الوطنية',
-        holdingStatus: 'available',
-        items: [
-          {
-            id: 'item-wardi-mahzala-sample-1',
-            instanceId: 'inst-wardi-mahzala-1',
-            heldBy: 'دار الكتب والوثائق الوطنية العراقية (INLA) — بغداد',
-            shelfMark: 'DS79.65 .W37 1955',
-            extent: '280 صفحة',
-            status: 'not_connected',
-            notes: ['نموذج استرشادي للمعايرة الببليوغرافية — غير متصل بنظام إدارة الإعارة الحي']
-          }
-        ]
-      }
-    ],
-    holdingItems: [
-      {
-        id: 'item-wardi-mahzala-sample-1',
-        instanceId: 'inst-wardi-mahzala-1',
-        heldBy: 'دار الكتب والوثائق الوطنية العراقية (INLA) — بغداد',
-        shelfMark: 'DS79.65 .W37 1955',
-        extent: '280 صفحة',
-        status: 'not_connected',
-        notes: ['نموذج استرشادي للمعايرة الببليوغرافية — غير متصل بنظام إدارة الإعارة الحي']
-      }
-    ],
-    publisher: {
-      id: 'pub-rabita',
-      name: 'مطبعة الرابطة',
-      city: 'بغداد',
-      country: 'العراق',
-      worksCount: 1,
-      workIds: ['work-wardi-mahzala']
-    },
-    source: 'seed',
-    catalogingInterface: 'Wolf Moon Linked Cataloger',
-    createdAt: '2026-01-15T10:00:00Z',
-    modifiedAt: '2026-10-09T18:00:00Z'
-  },
-  {
-    id: 'work-wardi-lamahat',
-    uri: getEntityIri('work', 'work-wardi-lamahat'),
-    canonicalMoonUri: 'moon:work:wardi:lamahat:1969',
-    title: 'لمحات اجتماعية من تاريخ العراق الحديث',
-    subtitle: 'دراسة تحليلية موسعة في تاريخ المجتمع العراقي وتطوره (8 أجزاء)',
-    language: 'ara',
-    languageLabel: 'العربية (Arabic)',
-    summaryArabic: 'الموسوعة الاجتماعية التاريخية الكبرى للوردي في ثمانية أجزاء، ترصد تحولات المجتمع العراقي من العهد العثماني مرورا بالاحتلال البريطاني وثورة العشرين وتأسيس الحكم الوطني.',
-    summaryEnglish: 'The comprehensive multi-volume historical sociology encyclopedia tracing Iraqi society from the Ottoman era through the 1920 revolution to the modern monarchy.',
-    originDate: '1969',
-    era: 'النصف الثاني من القرن العشرين',
-    genreForm: ['تاريخ اجتماعي', 'موسوعة تاريخية', 'دراسات عراقية'],
-    classificationDdc: '956.7',
-    classificationLcc: 'DS79.65 .W37 1969',
-    primaryCreator: {
-      id: 'person-ali-wardi',
-      uri: getEntityIri('agent', 'person-ali-wardi'),
-      canonicalMoonUri: 'moon:person:ali-al-wardi:1913-1995',
-      name: 'علي الوردي',
-      nameArabic: 'د. علي الوردي',
-      nameEnglish: 'Ali Al-Wardi',
-      birthDate: '1913',
-      deathDate: '1995',
-      lifespan: '1913 – 1995',
-      role: 'Author (مؤلف)',
-      avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-      viafUri: 'https://viaf.org/viaf/34551189',
-      locUri: 'http://id.loc.gov/authorities/names/n82027914',
-      isniUri: 'https://isni.org/isni/0000000121274381',
-      wikidataId: 'Q6406143',
-      disciplines: ['علم الاجتماع', 'تاريخ العراق'],
-      worksCount: 2,
-      workIds: ['work-wardi-mahzala', 'work-wardi-lamahat']
-    },
-    contributors: [],
-    subjects: [
-      {
-        id: 'subj-iraq-history-modern',
-        uri: getEntityIri('subject', 'subj-iraq-history-modern'),
-        label: 'العراق -- تاريخ -- العصر الحديث',
-        labelEnglish: 'Iraq -- History -- Modern period',
-        scheme: 'lcsh',
-        notationDdc: '956.704',
-        broader: 'تاريخ الشرق الأدنى المعاصر',
-        worksCount: 1,
-        workIds: ['work-wardi-lamahat']
-      },
-      {
-        id: 'subj-iraq-sociology',
-        uri: getEntityIri('subject', 'subj-iraq-sociology'),
-        label: 'علم الاجتماع -- العراق',
-        labelEnglish: 'Sociology -- Iraq',
-        scheme: 'lcsh',
-        notationDdc: '301.09567',
-        worksCount: 2,
-        workIds: ['work-wardi-mahzala', 'work-wardi-lamahat']
-      }
-    ],
-    instances: [
-      {
-        id: 'inst-wardi-lamahat-1',
-        uri: getEntityIri('instance', 'inst-wardi-lamahat-1'),
-        title: 'لمحات اجتماعية من تاريخ العراق الحديث (8 مجلدات)',
-        subtitle: 'المجموعة الكاملة',
-        workId: 'work-wardi-lamahat',
-        workTitle: 'لمحات اجتماعية من تاريخ العراق الحديث',
-        publisher: 'مطبعة الإرشاد - بغداد',
-        publicationPlace: 'بغداد، العراق',
-        publicationYear: '1969',
-        extent: '8 مجلدات (3200 صفحة) ؛ 24 سم',
-        isbn: '978-9953-36-812-4',
-        carrierType: 'مجلد مقوى (Hardcover Set)',
-        callNumber: 'DS79.65 .W37 1969',
-        shelfLocation: 'قسم الدراسات العراقية',
-        holdingStatus: 'available'
-      }
-    ],
-    publisher: {
-      id: 'pub-irshad',
-      name: 'مطبعة الإرشاد',
-      city: 'بغداد',
-      country: 'العراق',
-      worksCount: 1,
-      workIds: ['work-wardi-lamahat']
-    },
-    source: 'seed',
-    catalogingInterface: 'Wolf Moon Linked Cataloger',
-    createdAt: '2026-02-01T12:00:00Z',
-    modifiedAt: '2026-10-09T18:00:00Z'
-  },
-  {
-    id: 'work-sayyab-rain-song',
-    uri: getEntityIri('work', 'work-sayyab-rain-song'),
-    canonicalMoonUri: 'moon:work:sayyab:rain-song:1960',
-    title: 'أنشودة المطر',
-    subtitle: 'ديوان شعر وتأسيس حركة الشعر الحر العربية',
-    language: 'ara',
-    languageLabel: 'العربية (Arabic)',
-    summaryArabic: 'الديوان الشعري المؤسس لقصيدة التفعيلة والشعر العربي الحر الحديث، يضم قصائد خالدة منها أنشودة المطر، النهر والموت، والأسلحة والأطفال، حافلا بالرموز الأسطورية والتموزية.',
-    summaryEnglish: 'The landmark collection of modern Arabic poetry that pioneered the free verse movement, featuring the celebrated title poem Rain Song filled with Mesopotamian and Thammuzian mythological symbolism.',
-    originDate: '1960',
-    era: 'العصر الحديث (1960)',
-    genreForm: ['شعر حر', 'قصيدة التفعيلة', 'الشعر العربي الحديث'],
-    classificationDdc: '892.716',
-    classificationLcc: 'PJ7862.A86 U5 1960',
-    primaryCreator: {
-      id: 'person-badr-sayyab',
-      uri: getEntityIri('agent', 'person-badr-sayyab'),
-      canonicalMoonUri: 'moon:person:badr-sayyab:1926-1964',
-      name: 'بدر شاكر السياب',
-      nameArabic: 'بدر شاكر السياب',
-      nameEnglish: 'Badr Shakir Al-Sayyab',
-      birthDate: '1926',
-      deathDate: '1964',
-      lifespan: '1926 – 1964',
-      role: 'Poet / Author (شاعر ومؤلف)',
-      avatarUrl: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80',
-      viafUri: 'https://viaf.org/viaf/22283997',
-      locUri: 'http://id.loc.gov/authorities/names/n81078848',
-      isniUri: 'https://isni.org/isni/0000000121338531',
-      wikidataId: 'Q2756530',
-      bioArabic: 'رائد حركة الشعر العربي الحديث ومؤسس شعر التفعيلة إلى جانب نازك الملائكة، ولد في جيكور بالبصرة ومزج التراث الأسطوري الرافديني بالهم الوطني والإنساني.',
-      bioEnglish: 'Leading Iraqi poet and founder of modern Arabic free-verse poetry from Jaykur, Basra.',
-      disciplines: ['الشعر العربي الحديث', 'الأدب المقارن', 'الترجمة الأدبية'],
-      affiliation: 'دار المعلمين العالية - بغداد',
-      city: 'البصرة (جيكور)',
-      worksCount: 1,
-      workIds: ['work-sayyab-rain-song']
-    },
-    contributors: [],
-    subjects: [
-      {
-        id: 'subj-modern-arabic-poetry',
-        uri: getEntityIri('subject', 'subj-modern-arabic-poetry'),
-        label: 'الشعر العربي -- القرن 20 -- الشعر الحر',
-        labelEnglish: 'Arabic poetry -- 20th century -- Free verse',
-        scheme: 'lcsh',
-        notationDdc: '892.716',
-        broader: 'الأدب العربي واللغات السامية',
-        worksCount: 3,
-        workIds: ['work-sayyab-rain-song', 'work-malaika-cholera', 'work-jawahiri-diwan']
-      }
-    ],
-    instances: [
-      {
-        id: 'inst-sayyab-rain-1',
-        uri: getEntityIri('instance', 'inst-sayyab-rain-1'),
-        title: 'أنشودة المطر',
-        subtitle: 'الطبعة الأولى - منشورات مجلة شعر',
-        workId: 'work-sayyab-rain-song',
-        workTitle: 'أنشودة المطر',
-        publisher: 'دار مجلة شعر',
-        publicationPlace: 'بيروت، لبنان',
-        publicationYear: '1960',
-        extent: '196 صفحة ؛ 20 سم',
-        isbn: '978-9953-21-102-1',
-        carrierType: 'مجلد ورقي طبعة أصلية',
-        callNumber: 'PJ7862.A86 U5 1960',
-        shelfLocation: 'قسم الشعر العربي الحديث',
-        holdingStatus: 'available'
-      }
-    ],
-    publisher: {
-      id: 'pub-shir',
-      name: 'دار مجلة شعر',
-      city: 'بيروت',
-      country: 'لبنان',
-      worksCount: 1,
-      workIds: ['work-sayyab-rain-song']
-    },
-    source: 'seed',
-    catalogingInterface: 'Wolf Moon Linked Cataloger',
-    createdAt: '2026-02-10T14:30:00Z',
-    modifiedAt: '2026-10-09T18:00:00Z'
-  },
-  {
-    id: 'work-malaika-cholera',
-    uri: getEntityIri('work', 'work-malaika-cholera'),
-    canonicalMoonUri: 'moon:work:malaika:shazaya:1949',
-    title: 'شظايا ورماد',
-    subtitle: 'مع مقدمة نظرية في أوزان الشعر الحر وقصيدة الكوليرا الشهيرة',
-    language: 'ara',
-    languageLabel: 'العربية (Arabic)',
-    summaryArabic: 'ديوان نازك الملائكة التاريخي الصادر عام 1949 والذي افتتح عهد الشعر الحر الحديث ببيان نظري صريح حول عروض الشعر وتفعيلات الخليل، متضمنا قصيدتها التأسيسية الكوليرا.',
-    summaryEnglish: 'Nazik Al-Malaika’s historic 1949 collection featuring the pioneering poem Cholera and her foundational theoretical essay establishing modern free-verse poetics in Arabic literature.',
-    originDate: '1949',
-    era: 'منتصف القرن العشرين (1949)',
-    genreForm: ['شعر حر', 'نظرية أدبية', 'عروض الشعر الحديث'],
-    classificationDdc: '892.716',
-    classificationLcc: 'PJ7846.A4 S5 1949',
-    primaryCreator: {
-      id: 'person-nazik-malaika',
-      uri: getEntityIri('agent', 'person-nazik-malaika'),
-      canonicalMoonUri: 'moon:person:nazik-malaika:1923-2007',
-      name: 'نازك الملائكة',
-      nameArabic: 'نازك الملائكة',
-      nameEnglish: 'Nazik Al-Malaika',
-      birthDate: '1923',
-      deathDate: '2007',
-      lifespan: '1923 – 2007',
-      role: 'Poet & Theorist (شاعرة وناقدة منظرة)',
-      avatarUrl: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=400&q=80',
-      viafUri: 'https://viaf.org/viaf/100384469',
-      locUri: 'http://id.loc.gov/authorities/names/n82040223',
-      isniUri: 'https://isni.org/isni/0000000118507722',
-      wikidataId: 'Q446761',
-      bioArabic: 'الشاعرة والناقدة العراقية الرائدة، أول من كتب ونظّر لقصيدة الشعر الحر في الأدب العربي، خريجة دار المعلمين العالية وجامعة برينستون الأمريكية.',
-      disciplines: ['الشعر العربي', 'النقد الأدبي والعروض', 'اللسانيات'],
-      affiliation: 'جامعة الموصل / جامعة البصرة',
-      city: 'بغداد',
-      worksCount: 1,
-      workIds: ['work-malaika-cholera']
-    },
-    contributors: [],
-    subjects: [
-      {
-        id: 'subj-modern-arabic-poetry',
-        uri: getEntityIri('subject', 'subj-modern-arabic-poetry'),
-        label: 'الشعر العربي -- القرن 20 -- الشعر الحر',
-        labelEnglish: 'Arabic poetry -- 20th century -- Free verse',
-        scheme: 'lcsh',
-        notationDdc: '892.716',
-        worksCount: 3,
-        workIds: ['work-sayyab-rain-song', 'work-malaika-cholera', 'work-jawahiri-diwan']
-      }
-    ],
-    instances: [
-      {
-        id: 'inst-malaika-shazaya-1',
-        uri: getEntityIri('instance', 'inst-malaika-shazaya-1'),
-        title: 'شظايا ورماد',
-        subtitle: 'الطبعة البغدادية الأولى',
-        workId: 'work-malaika-cholera',
-        workTitle: 'شظايا ورماد',
-        publisher: 'مطبعة السعدي - بغداد',
-        publicationPlace: 'بغداد، العراق',
-        publicationYear: '1949',
-        extent: '172 صفحة ؛ 21 سم',
-        isbn: '978-9953-417-77-9',
-        carrierType: 'مجلد ورقي',
-        callNumber: 'PJ7846.A4 S5 1949',
-        shelfLocation: 'قسم المطبوعات التراثية',
-        holdingStatus: 'available'
-      }
-    ],
-    publisher: {
-      id: 'pub-saadi',
-      name: 'مطبعة السعدي',
-      city: 'بغداد',
-      country: 'العراق',
-      worksCount: 1,
-      workIds: ['work-malaika-cholera']
-    },
-    source: 'seed',
-    catalogingInterface: 'Wolf Moon Linked Cataloger',
-    createdAt: '2026-02-15T09:00:00Z',
-    modifiedAt: '2026-10-09T18:00:00Z'
-  },
-  {
-    id: 'work-jawahiri-diwan',
-    uri: getEntityIri('work', 'work-jawahiri-diwan'),
-    canonicalMoonUri: 'moon:work:jawahiri:diwan:1982',
-    title: 'ديوان الجواهري (الأعمال الشعرية الكاملة)',
-    subtitle: 'المجموعة الكاملة لشاعر العرب الأكبر محمد مهدي الجواهري في 5 أجزاء',
-    language: 'ara',
-    languageLabel: 'العربية (Arabic)',
-    summaryArabic: 'ديوان شاعر العرب الأكبر محمد مهدي الجواهري، قمة الشعر العمودي الكلاسيكي في القرن العشرين، متضمنا قصائد دجلة الخير، أخي جعفر، يوم الشهيد، وذكرياتي.',
-    summaryEnglish: 'The complete poetic works of the greatest 20th-century classical Arabic poet, Muhammad Mahdi Al-Jawahiri, featuring his masterworks including Dijlat Al-Khair and Ya Dajjata Al-Khayr.',
-    originDate: '1982',
-    era: 'القرن العشرين (1900-1997)',
-    genreForm: ['شعر عمودي كلاسيكي', 'ديوان كامل', 'قصائد وطنية وفكرية'],
-    classificationDdc: '892.716',
-    classificationLcc: 'PJ7840.A9 A17 1982',
-    primaryCreator: {
-      id: 'person-jawahiri',
-      uri: getEntityIri('agent', 'person-jawahiri'),
-      canonicalMoonUri: 'moon:person:jawahiri:1899-1997',
-      name: 'محمد مهدي الجواهري',
-      nameArabic: 'محمد مهدي الجواهري',
-      nameEnglish: 'Muhammad Mahdi Al-Jawahiri',
-      birthDate: '1899',
-      deathDate: '1997',
-      lifespan: '1899 – 1997',
-      role: 'Poet / شاعر العرب الأكبر',
-      avatarUrl: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=400&q=80',
-      viafUri: 'https://viaf.org/viaf/90074474',
-      locUri: 'http://id.loc.gov/authorities/names/n82006323',
-      isniUri: 'https://isni.org/isni/0000000121431608',
-      wikidataId: 'Q4121866',
-      bioArabic: 'أعظم شعراء العربية في العصر الحديث، لُقّب بشاعر العرب الأكبر ومتنبي العصر، ولد بالنجف الأشرف وكان شاعرا وثائرا ومؤسسا لاتحاد الأدباء العراقيين.',
-      disciplines: ['الشعر العمودي', 'الأدب العربي', 'الصحافة السياسية'],
-      affiliation: 'اتحاد الأدباء والكتاب العراقيين (الرئيس المؤسس)',
-      city: 'النجف الأشرف / بغداد',
-      worksCount: 1,
-      workIds: ['work-jawahiri-diwan']
-    },
-    contributors: [],
-    subjects: [
-      {
-        id: 'subj-classical-arabic-poetry',
-        uri: getEntityIri('subject', 'subj-classical-arabic-poetry'),
-        label: 'الشعر العربي العمودي -- مدرسة الإحياء والبعث',
-        labelEnglish: 'Neoclassical Arabic poetry',
-        scheme: 'lcsh',
-        notationDdc: '892.716',
-        worksCount: 1,
-        workIds: ['work-jawahiri-diwan']
-      }
-    ],
-    instances: [
-      {
-        id: 'inst-jawahiri-diwan-beirut',
-        uri: getEntityIri('instance', 'inst-jawahiri-diwan-beirut'),
-        title: 'ديوان الجواهري (5 مجلدات)',
-        subtitle: 'إعداد وتحقيق ومراجعة د. علي جواد الطاهر ود. إبراهيم السامرائي',
-        workId: 'work-jawahiri-diwan',
-        workTitle: 'ديوان الجواهري',
-        publisher: 'دار الطليعة للطباعة والنشر',
-        publicationPlace: 'بيروت، لبنان',
-        publicationYear: '1982',
-        extent: '5 مجلدات (2450 صفحة) ؛ 25 سم',
-        isbn: '978-9953-417-90-8',
-        carrierType: 'مجلد فاخر (Deluxe Set)',
-        callNumber: 'PJ7840.A9 A17 1982',
-        shelfLocation: 'قسم المراجع الأدبية',
-        holdingStatus: 'available'
-      }
-    ],
-    publisher: {
-      id: 'pub-talia',
-      name: 'دار الطليعة',
-      city: 'بيروت',
-      country: 'لبنان',
-      worksCount: 1,
-      workIds: ['work-jawahiri-diwan']
-    },
-    source: 'seed',
-    catalogingInterface: 'Wolf Moon Linked Cataloger',
-    createdAt: '2026-02-20T16:00:00Z',
-    modifiedAt: '2026-10-09T18:00:00Z'
-  },
-  {
-    id: 'work-nawab-rail-hamad',
-    uri: getEntityIri('work', 'work-nawab-rail-hamad'),
-    canonicalMoonUri: 'moon:work:nawab:ril-hamad:1969',
-    title: 'للريل وحمد',
-    subtitle: 'الديوان الشعري الشعبي العراقي الأبرز وأيقونة الحداثة الشعرية',
-    language: 'ara',
-    languageLabel: 'العربية / اللهجة العراقية الجنوبية',
-    summaryArabic: 'ديوان الشاعر الكبير مظفر النواب الذي أحدث ثورة في القصيدة الشعبية العراقية وحولها إلى لغة فنية عالية تجمع بين وجدان الريف الجنوبي وجماليات الحداثة الشعرية المقاومة.',
-    summaryEnglish: 'Muzaffar Al-Nawwab’s iconic poetry collection that transformed Iraqi vernacular poetry into profound modernist literature.',
-    originDate: '1969',
-    era: 'النصف الثاني من القرن العشرين',
-    genreForm: ['شعر شعبي عراقي حديث', 'أدب المقاومة والحرية'],
-    classificationDdc: '892.716',
-    primaryCreator: {
-      id: 'person-muzaffar-nawab',
-      uri: getEntityIri('agent', 'person-muzaffar-nawab'),
-      canonicalMoonUri: 'moon:person:nawab:1934-2022',
-      name: 'مظفر النواب',
-      nameArabic: 'مظفر النواب',
-      nameEnglish: 'Muzaffar Al-Nawab',
-      birthDate: '1934',
-      deathDate: '2022',
-      lifespan: '1934 – 2022',
-      role: 'Poet / شاعر الرفض والحرية',
-      avatarUrl: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=400&q=80',
-      viafUri: 'https://viaf.org/viaf/39294247',
-      locUri: 'http://id.loc.gov/authorities/names/nr99002220',
-      isniUri: 'https://isni.org/isni/0000000078862970',
-      wikidataId: 'Q6401163',
-      bioArabic: 'شاعر عراقي كبير، تخرج في كلية الآداب ببغداد، جمع بين فصيح الشعر وعاميه، ولُقّب بشاعر الثورة والمنفى.',
-      disciplines: ['الشعر الشعبي', 'الشعر الفصيح', 'الفنون التشكيلية'],
-      city: 'بغداد (الكرخ)',
-      worksCount: 1,
-      workIds: ['work-nawab-rail-hamad']
-    },
-    contributors: [],
-    subjects: [
-      {
-        id: 'subj-iraqi-vernacular-poetry',
-        uri: getEntityIri('subject', 'subj-iraqi-vernacular-poetry'),
-        label: 'الشعر العامي والشعبي -- العراق -- حداثة القصيدة',
-        labelEnglish: 'Iraqi folk poetry and vernacular modernism',
-        scheme: 'arabic-authority',
-        worksCount: 1,
-        workIds: ['work-nawab-rail-hamad']
-      }
-    ],
-    instances: [
-      {
-        id: 'inst-nawab-ril-1',
-        uri: getEntityIri('instance', 'inst-nawab-ril-1'),
-        title: 'للريل وحمد',
-        subtitle: 'الطبعة الأصلية البغدادية',
-        workId: 'work-nawab-rail-hamad',
-        workTitle: 'للريل وحمد',
-        publisher: 'مطبعة النجاح - بغداد',
-        publicationPlace: 'بغداد، العراق',
-        publicationYear: '1969',
-        extent: '112 صفحة ؛ 19 سم',
-        carrierType: 'غلاف ورقي',
-        shelfLocation: 'قسم التراث الشعبي',
-        holdingStatus: 'available'
-      }
-    ],
-    source: 'seed',
-    catalogingInterface: 'Wolf Moon Linked Cataloger',
-    createdAt: '2026-03-01T11:00:00Z',
-    modifiedAt: '2026-10-09T18:00:00Z'
-  },
-  {
-    id: 'work-iraq-lukitz',
-    uri: getEntityIri('work', 'work-iraq-lukitz'),
-    canonicalMoonUri: 'moon:work:lukitz:iraq-national-identity:1995',
-    title: 'Iraq : the search for national identity',
-    subtitle: 'A comprehensive study on the political development and national identity in modern Iraq',
-    language: 'eng',
-    languageLabel: 'الإنجليزية (English)',
-    summaryArabic: 'دراسة سياسية وتاريخية معمقة للدكتورة ليورا لوكيتز تبحث في جذور الهوية الوطنية العراقية وتشكل الدولة الحديثة وتفاعلات القومية والسياسة والحكم.',
-    summaryEnglish: 'A pioneering analytical monograph on modern Iraqi nationalism and political development from the British Mandate through the republican era.',
-    originDate: '1995',
-    era: 'أواخر القرن العشرين (1995)',
-    genreForm: ['دراسة سياسية', 'Non-fiction literature', 'Bibliography'],
-    classificationDdc: '320.5409567',
-    classificationLcc: 'DS79 .L85 1995',
-    primaryCreator: {
-      id: 'person-liora-lukitz',
-      uri: getEntityIri('agent', 'person-liora-lukitz'),
-      canonicalMoonUri: 'moon:person:liora-lukitz',
-      name: 'Liora Lukitz',
-      nameArabic: 'ليورا لوكيتز (Liora Lukitz)',
-      nameEnglish: 'Liora Lukitz',
-      role: 'Author (مؤلف)',
-      avatarUrl: 'https://images.unsplash.com/photo-1580489944761-15a19d654956?auto=format&fit=crop&w=400&q=80',
-      viafUri: 'https://viaf.org/viaf/114424367',
-      locUri: 'http://id.loc.gov/authorities/names/n94031533',
-      disciplines: ['تاريخ الشرق الأوسط', 'العلوم السياسية'],
-      affiliation: 'Centre for Middle Eastern Studies',
-      worksCount: 1,
-      workIds: ['work-iraq-lukitz']
-    },
-    contributors: [],
-    subjects: [
-      {
-        id: 'subj-nationalism-iraq',
-        uri: getEntityIri('subject', 'subj-nationalism-iraq'),
-        label: 'Nationalism -- Iraq',
-        labelEnglish: 'القومية والهوية الوطنية في العراق',
-        scheme: 'lcsh',
-        notationDdc: '320.5409567',
-        worksCount: 1,
-        workIds: ['work-iraq-lukitz']
-      }
-    ],
-    instances: [
-      {
-        id: 'inst-lukitz-cass-1995',
-        uri: getEntityIri('instance', 'inst-lukitz-cass-1995'),
-        title: 'Iraq : the search for national identity',
-        subtitle: 'Digital & Print Resource',
-        workId: 'work-iraq-lukitz',
-        workTitle: 'Iraq : the search for national identity',
-        publisher: 'F. Cass',
-        publicationPlace: 'London ; Portland, Ore.',
-        publicationYear: '1995',
-        extent: 'xii, 207 p. ; 22 cm',
-        isbn: '0-7146-4550-8',
-        carrierType: 'Digital Resource / E-book / Print',
-        mediaType: 'computer / unmediated',
-        callNumber: 'DS79 .L85 1995',
-        shelfLocation: 'قسم الدراسات الدولية',
-        holdingStatus: 'available'
-      }
-    ],
-    publisher: {
-      id: 'pub-frank-cass',
-      name: 'F. Cass Publishers',
-      city: 'London ; Portland, Ore.',
-      country: 'UK / USA',
-      worksCount: 1,
-      workIds: ['work-iraq-lukitz']
-    },
-    source: 'seed',
-    catalogingInterface: 'Libris XL / Kungliga biblioteket',
-    createdAt: '2026-03-06T10:00:00Z',
-    modifiedAt: '2026-10-09T18:00:00Z'
-  },
-  {
-    id: 'work-iraq-cartographic',
-    uri: getEntityIri('work', 'work-iraq-cartographic'),
-    canonicalMoonUri: 'moon:work:iraq-cartographic:1986',
-    title: '[Iraq] = ʻIrāq',
-    subtitle: 'Topographic Series 1:100,000 / الخارطة الطبوغرافية الموحدة لجمهورية العراق',
-    language: 'mul',
-    languageLabel: 'العربية والإنجليزية (Arabic & English)',
-    summaryArabic: 'المجموعة الخرائطية الطبوغرافية الكاملة لجمهورية العراق بمقياس رسم 1:100,000، تتضمن 451 لوحة ملونة تفصيلية للتضاريس والمواقع المأهولة والمياه والحدود.',
-    summaryEnglish: 'Comprehensive topographic map series of Iraq at scale 1:100,000 produced by Iraq Survey Directorate comprising 451 full-color sheets.',
-    originDate: '1986-2002',
-    era: '1986 – 2002',
-    genreForm: ['خرائط طبوغرافية', 'Cartographic Material', 'خرائط عسكرية وجغرافية'],
-    classificationDdc: '912.567',
-    classificationLcc: 'G7610 s100 .I7',
-    primaryCreator: {
-      id: 'person-iraq-survey-dir',
-      uri: getEntityIri('agent', 'person-iraq-survey-dir'),
-      canonicalMoonUri: 'moon:agent:iraq-survey-directorate',
-      name: 'مديرية المساحة العسكرية العراقية',
-      nameArabic: 'العراق. مديرية المساحة العامة / العسكرية، مساح ورسام خرائط',
-      nameEnglish: 'Iraq. Jaysh. Survey Directorate, Cartographer',
-      role: 'Cartographer / مساح جغرافي',
-      avatarUrl: 'https://images.unsplash.com/photo-1568602471122-7832951cc4c5?auto=format&fit=crop&w=400&q=80',
-      locUri: 'http://id.loc.gov/authorities/names/n88647039',
-      city: 'بغداد (الدورة)',
-      disciplines: ['المساحة الجغرافية', 'علم الخرائط الطبوغرافية'],
-      worksCount: 1,
-      workIds: ['work-iraq-cartographic']
-    },
-    contributors: [],
-    subjects: [
-      {
-        id: 'subj-iraq-maps',
-        uri: getEntityIri('subject', 'subj-iraq-maps'),
-        label: 'Iraq -- Maps, Topographic',
-        labelEnglish: 'العراق -- خرائط طبوغرافية تفصيلية',
-        scheme: 'lcsh',
-        notationDdc: '912.567',
-        worksCount: 1,
-        workIds: ['work-iraq-cartographic']
-      }
-    ],
-    instances: [
-      {
-        id: 'inst-iraq-maps-loc',
-        uri: getEntityIri('instance', 'inst-iraq-maps-loc'),
-        title: '[Iraq] = ʻIrāq',
-        subtitle: 'طبعة الدورة الأولى المعتمدة',
-        workId: 'work-iraq-cartographic',
-        workTitle: '[Iraq] = ʻIrāq',
-        publisher: 'مديرية المساحة العسكرية',
-        publicationPlace: 'al-Dawrah, Iraq : Directorate',
-        publicationYear: '1986-2002',
-        extent: '451 maps : color ; 55 x 68 cm',
-        callNumber: 'G7610 s100 .I7',
-        shelfLocation: 'قسم الخرائط والمواد الجغرافية',
-        holdingStatus: 'available',
-        carrierType: 'خرائط ورقية ملونة مصورة'
-      }
-    ],
-    publisher: {
-      id: 'pub-survey-dawrah',
-      name: 'مديرية المساحة - الدورة',
-      city: 'بغداد (الدورة)',
-      country: 'العراق',
-      worksCount: 1,
-      workIds: ['work-iraq-cartographic']
-    },
-    source: 'seed',
-    catalogingInterface: 'Library of Congress Cataloging',
-    createdAt: '2026-03-07T12:00:00Z',
-    modifiedAt: '2026-10-09T18:00:00Z'
-  }
-];
 
 // =========================================================================
 // WOF MOON LINKED OPAC SERVICE IMPLEMENTATION
@@ -1099,7 +247,7 @@ class WolfMoonOpacService {
       if (Array.isArray(realRecords) && realRecords.length > 0) {
         for (const r of realRecords) {
           const parsed = this.parseBibframeDocumentToOpacWork(r);
-          if (parsed && !gatheredWorks.some(gw => gw.id === parsed.id || gw.title === parsed.title)) {
+          if (parsed && !gatheredWorks.some(gw => isSameRecord(gw, parsed))) {
             gatheredWorks.push(parsed);
           }
         }
@@ -1123,7 +271,7 @@ class WolfMoonOpacService {
                   const status = item?.status || item?.record?.metadata?.status || item?.metadata?.status || 'complete';
                   if (status !== 'complete') continue;
                   const p = this.parseBibframeDocumentToOpacWork(item);
-                  if (p && !gatheredWorks.some(gw => gw.id === p.id || gw.title === p.title)) {
+                  if (p && !gatheredWorks.some(gw => isSameRecord(gw, p))) {
                     gatheredWorks.push(p);
                   }
                 }
@@ -1136,33 +284,8 @@ class WolfMoonOpacService {
       console.warn('Error reading extra localStorage records:', e);
     }
 
-    // 2b. Load authentic BIBFRAME 2.0 works (including Al-Qabasat - Mir Damad with full WEMI connections)
-    try {
-      const deletedIds = getDeletedRecordIds();
-      if (Array.isArray(realLocExamples)) {
-        for (const locEx of realLocExamples) {
-          if (deletedIds.has(locEx.id)) continue;
-          const parsed = this.parseBibframeDocumentToOpacWork(locEx);
-          if (parsed && !gatheredWorks.some(gw => gw.id === parsed.id || gw.title === parsed.title)) {
-            parsed.source = 'national-authority';
-            gatheredWorks.unshift(parsed);
-          }
-        }
-      }
-    } catch (e) {
-      console.warn('Error loading realLocExamples:', e);
-    }
-
-    // 2c. Always include core Iraqi & Arabic national bibliography works so the catalog is rich
-    for (const seedWork of SEED_WORKS) {
-      if (!gatheredWorks.some(gw => gw.id === seedWork.id || normalizeArabic(gw.title) === normalizeArabic(seedWork.title))) {
-        gatheredWorks.push({
-          ...seedWork,
-          source: 'national-authority',
-          instances: seedWork.instances.map(inst => ({ ...inst, items: inst.items ? [...inst.items] : [] }))
-        });
-      }
-    }
+    // Only records published in Moon are shown, so every book's permanent address resolves. (The bundled
+    // examples and the demo works that used to be mixed in had addresses that led nowhere.)
 
     // 3. Connect to LIVE FOLIO OPAC CATALOG (/api/opac/catalog) & Enrich Holdings/Items + Convert FOLIO-only Instances
     try {
@@ -1404,18 +527,8 @@ class WolfMoonOpacService {
     }
 
     // 5. An instance with copies is available; one without copies shows "no copies recorded".
-    //    Copies are never made up: no invented shelf marks or barcodes.
-    for (const w of gatheredWorks) {
-      for (const inst of w.instances) {
-        const hasCopies = (inst.items && inst.items.length > 0) ||
-          (w.holdingItems || []).some(it => !it.instanceId || it.instanceId === inst.id);
-        if (!hasCopies) {
-          inst.holdingStatus = 'not_connected';
-        } else if (!inst.holdingStatus || inst.holdingStatus === 'not_connected') {
-          inst.holdingStatus = 'available';
-        }
-      }
-    }
+    //    Copies are never made up: no invented shelf marks or barcodes (opacResults.tsx, as the server does).
+    settleHoldings(gatheredWorks);
 
     // 6. Index all entities & resolve bidirectional relations
     this.works = gatheredWorks;
@@ -1440,628 +553,22 @@ class WolfMoonOpacService {
   /**
    * Parses raw BIBFRAME JSON-LD into unified OpacWorkEntity with full graph dereferencing
    */
+  /**
+   * Published records (as the server's search returns them) read into the catalogue's works, the same way the
+   * whole catalogue is read: for the first page of results shown before the catalogue has arrived (plan step B3).
+   */
+  /** Records as GET /records lists them (the server's catalogue results send these) read into works as the catalogue reads them. */
+  public catalogueWorksFrom(entries: any[]): OpacWorkEntity[] {
+    return catalogueWorks(Array.isArray(entries) ? entries : [], getCatalogBaseUri());
+  }
+
+  public worksFromRecords(records: any[]): OpacWorkEntity[] {
+    return (Array.isArray(records) ? records : []).map((r) => this.parseBibframeDocumentToOpacWork(r)).filter((w): w is OpacWorkEntity => !!w);
+  }
+
   private parseBibframeDocumentToOpacWork(recordObj: any): OpacWorkEntity | null {
-    try {
-      const doc = recordObj.record || recordObj.document || recordObj.graphJson || recordObj.data || recordObj;
-      let graph: any[] = doc?.['@graph'] || (Array.isArray(doc) ? doc : []);
-      if (graph.length === 0 && doc && (doc.work || doc.instance)) {
-        graph = [doc.work, doc.instance].filter(Boolean);
-      }
-      if (!graph || !Array.isArray(graph) || graph.length === 0) {
-        if (doc && typeof doc === 'object') {
-          graph = [doc];
-        } else {
-          return null;
-        }
-      }
-
-      // 1. Build Node Map for complete graph dereferencing
-      const nodeMap = new Map<string, any>();
-      for (const node of graph) {
-        if (node && typeof node === 'object' && node['@id']) {
-          nodeMap.set(node['@id'], node);
-        }
-      }
-
-      const deref = (val: any): any => {
-        if (typeof val === 'string' && nodeMap.has(val)) {
-          return nodeMap.get(val);
-        }
-        return val;
-      };
-
-      // 2. Identify Work and Instance nodes
-      const workNode = graph.find((n: any) => {
-        if (!n || typeof n !== 'object') return false;
-        const t = Array.isArray(n['@type']) ? n['@type'] : [n['@type']];
-        return t.some((typeStr: string) => typeof typeStr === 'string' && (typeStr.includes('Work') || typeStr.includes('Text')));
-      }) || doc?.work || graph[0] || {};
-
-      const instanceNode = graph.find((n: any) => {
-        if (!n || typeof n !== 'object') return false;
-        const t = Array.isArray(n['@type']) ? n['@type'] : [n['@type']];
-        return t.some((typeStr: string) => typeof typeStr === 'string' && typeStr.includes('Instance'));
-      }) || doc?.instance || {};
-
-      // 3. Resolve Title & Subtitle (handling direct values or dereferenced Title nodes)
-      const rawTitleNode = deref(workNode['bf:title'] || workNode['title']);
-      let titleStr = recordObj.title || '';
-      let subtitleStr = '';
-
-      if (rawTitleNode && typeof rawTitleNode === 'object') {
-        const mTitle = rawTitleNode['bf:mainTitle'] || rawTitleNode['mainTitle'] || rawTitleNode['rdfs:label'] || rawTitleNode['value'];
-        if (mTitle) titleStr = typeof mTitle === 'object' ? (mTitle.value || JSON.stringify(mTitle)) : String(mTitle);
-        const sub = rawTitleNode['bf:subtitle'] || rawTitleNode['subtitle'];
-        if (sub) subtitleStr = typeof sub === 'object' ? (sub.value || JSON.stringify(sub)) : String(sub);
-      }
-
-      if (!titleStr && typeof workNode['mainTitle'] === 'string') {
-        titleStr = workNode['mainTitle'];
-      }
-      if (!titleStr && typeof workNode['rdfs:label'] === 'string') {
-        titleStr = workNode['rdfs:label'];
-      }
-
-      // Cleanup trailing punctuation often found in MARC/BIBFRAME (e.g. "Title :")
-      titleStr = (titleStr || '').trim().replace(/[\s:;,\/]+$/, '');
-      subtitleStr = (subtitleStr || '').trim().replace(/[\s:;,\/]+$/, '');
-
-      // Filter out completely empty or blank placeholder drafts
-      if (!titleStr || titleStr.toLowerCase() === 'untitled' || titleStr.toLowerCase() === 'untitled record') {
-        const hasSubstantialData = workNode['subject'] || workNode['originDate'] || instanceNode['responsibilityStatement'];
-        if (!hasSubstantialData) {
-          return null; // Skip blank stubs without content
-        }
-        titleStr = subtitleStr ? subtitleStr : 'مصنف مكتبي غير معنون';
-      }
-
-      // 4. Resolve Creators and Contributors (from responsibility statement, bf:contribution, bf:creator)
-      let primaryCreatorName = '';
-      let primaryRole = 'Author (مؤلف)';
-      const contributorsList: OpacPersonEntity[] = [];
-
-      const respStatement = instanceNode['responsibilityStatement'] || instanceNode['bf:responsibilityStatement'] || '';
-      if (respStatement && typeof respStatement === 'string') {
-        // e.g. "By Mohammad reza al-Khaghani ; Translator : Yasser Pouresmaeil."
-        const parts = respStatement.replace(/^By\s+/i, '').split(';');
-        if (parts.length > 0) {
-          const authPart = parts[0].trim();
-          if (authPart) primaryCreatorName = authPart;
-        }
-        if (parts.length > 1) {
-          for (let i = 1; i < parts.length; i++) {
-            const rawPart = parts[i].trim();
-            let cRole = 'Contributor (مشارك)';
-            let cName = rawPart;
-            if (rawPart.toLowerCase().includes('translator')) {
-              cRole = 'Translator (مترجم)';
-              cName = rawPart.replace(/^Translator\s*:\s*/i, '').trim();
-            } else if (rawPart.toLowerCase().includes('editor')) {
-              cRole = 'Editor (محرر / محقق)';
-              cName = rawPart.replace(/^Editor\s*:\s*/i, '').trim();
-            }
-            if (cName) {
-              const cId = `person-${encodeURIComponent(cName.slice(0, 30))}`;
-              contributorsList.push({
-                id: cId,
-                uri: getEntityIri('agent', cId),
-                canonicalMoonUri: `moon:person:${cId}`,
-                name: cName,
-                nameArabic: cName,
-                role: cRole,
-                worksCount: 1,
-                workIds: [recordObj.id]
-              });
-            }
-          }
-        }
-      }
-
-      // Inspect bf:contribution array
-      const rawContributions = workNode['bf:contribution'] || workNode['contribution'];
-      const contribArr = Array.isArray(rawContributions) ? rawContributions : (rawContributions ? [rawContributions] : []);
-      for (const contrib of contribArr) {
-        const cNode = deref(contrib);
-        const agentNode = deref(cNode?.['bf:agent'] || cNode?.['agent']);
-        const agentLabel = agentNode?.['rdfs:label'] || agentNode?.['name'] || (typeof agentNode === 'string' ? agentNode : '');
-        const roleLabel = cNode?.['bf:role']?.['rdfs:label'] || cNode?.['role'] || 'مؤلف';
-        if (agentLabel && typeof agentLabel === 'string') {
-          if (!primaryCreatorName) {
-            primaryCreatorName = agentLabel.trim();
-            primaryRole = roleLabel;
-          } else if (agentLabel.trim() !== primaryCreatorName && !contributorsList.some(c => c.nameArabic === agentLabel.trim())) {
-            const cId = `person-${encodeURIComponent(agentLabel.trim().slice(0, 30))}`;
-            contributorsList.push({
-              id: cId,
-              uri: getEntityIri('agent', cId),
-              canonicalMoonUri: `moon:person:${cId}`,
-              name: agentLabel.trim(),
-              nameArabic: agentLabel.trim(),
-              role: roleLabel,
-              worksCount: 1,
-              workIds: [recordObj.id]
-            });
-          }
-        }
-      }
-
-      // Fallback creator label only if completely missing
-      const primaryCreatorFinal = primaryCreatorName || 'مؤلف غير محدد (Unspecified Creator)';
-      const personId = `person-${encodeURIComponent(primaryCreatorFinal.slice(0, 35))}`;
-      const primaryCreatorEntity: OpacPersonEntity = {
-        id: personId,
-        uri: getEntityIri('agent', personId),
-        canonicalMoonUri: `moon:person:${personId}`,
-        name: primaryCreatorFinal,
-        nameArabic: primaryCreatorFinal,
-        role: primaryRole,
-        worksCount: 1,
-        workIds: [recordObj.id || 'work-1']
-      };
-
-      // 5. Summary, Table of Contents, and Notes
-      const rawSummaryNode = deref(workNode['bf:summary'] || workNode['summary']);
-      let summaryStr = '';
-      if (rawSummaryNode && typeof rawSummaryNode === 'object') {
-        summaryStr = rawSummaryNode['rdfs:label'] || rawSummaryNode['value'] || '';
-      } else if (typeof rawSummaryNode === 'string') {
-        summaryStr = rawSummaryNode;
-      }
-
-      const rawTocNode = deref(workNode['bf:tableOfContents'] || workNode['tableOfContents']);
-      let tocStr = '';
-      if (rawTocNode && typeof rawTocNode === 'object') {
-        tocStr = rawTocNode['rdfs:label'] || rawTocNode['value'] || '';
-      } else if (typeof rawTocNode === 'string') {
-        tocStr = rawTocNode;
-      }
-
-      // 6. Subjects resolution (Zero fabrication: if empty, remains empty)
-      const rawSubjects = workNode['bf:subject'] || workNode['subject'] || workNode['topical'] || [];
-      const subjectsArr = Array.isArray(rawSubjects) ? rawSubjects : [rawSubjects];
-      const subjectsList: OpacSubjectEntity[] = [];
-
-      for (const subj of subjectsArr) {
-        const sNode = deref(subj);
-        let sLabel = '';
-        let sUri = '';
-
-        if (typeof sNode === 'string') {
-          sUri = sNode;
-          const uriSegments = sNode.split('/');
-          sLabel = decodeURIComponent(uriSegments[uriSegments.length - 1] || '');
-        } else if (sNode && typeof sNode === 'object') {
-          sUri = sNode['@id'] || '';
-          sLabel = sNode['rdfs:label'] || sNode['value'] || sNode['label'] || '';
-        }
-
-        if (sLabel && !subjectsList.some(s => s.label === sLabel)) {
-          const sId = `subj-${encodeURIComponent(sLabel.slice(0, 30))}`;
-          subjectsList.push({
-            id: sId,
-            uri: sUri || getEntityIri('subject', sId),
-            label: sLabel,
-            scheme: sUri.includes('loc.gov') ? 'lcsh' : 'arabic-authority',
-            worksCount: 1,
-            workIds: [recordObj.id || 'work-1']
-          });
-        }
-      }
-
-      const workId = recordObj.id || (workNode['@id'] ? workNode['@id'].replace(/^.*[/#]/, '') : `work-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`);
-
-      // 7. Instances & Item nodes extraction directly from graph
-      // Gather all Instance nodes
-      const allInstanceNodes = graph.filter((n: any) => {
-        if (!n || typeof n !== 'object') return false;
-        const t = Array.isArray(n['@type']) ? n['@type'] : [n['@type']];
-        return t.some((typeStr: string) => typeof typeStr === 'string' && typeStr.includes('Instance'));
-      });
-      if (allInstanceNodes.length === 0 && instanceNode && Object.keys(instanceNode).length > 0) {
-        allInstanceNodes.push(instanceNode);
-      }
-
-      // Gather all Item nodes present in graph
-      const allItemNodes = graph.filter((n: any) => {
-        if (!n || typeof n !== 'object') return false;
-        const t = Array.isArray(n['@type']) ? n['@type'] : [n['@type']];
-        return t.some((typeStr: string) => typeof typeStr === 'string' && typeStr.includes('Item'));
-      });
-
-      const instancesList: OpacInstanceEntity[] = [];
-      const workHoldingItems: OpacHoldingItem[] = [];
-
-      allInstanceNodes.forEach((instN: any, instIdx: number) => {
-        const instId = instN['@id'] ? instN['@id'].replace(/^.*[/#]/, '') : `inst-${workId}-${instIdx + 1}`;
-        const instTitleNode = deref(instN['bf:title'] || instN['title']);
-        let instTitleStr = titleStr;
-        let instSubStr = subtitleStr;
-        if (instTitleNode && typeof instTitleNode === 'object') {
-          const mt = instTitleNode['bf:mainTitle'] || instTitleNode['mainTitle'] || instTitleNode['rdfs:label'];
-          if (mt) instTitleStr = typeof mt === 'object' ? (mt.value || JSON.stringify(mt)) : String(mt);
-          const st = instTitleNode['bf:subtitle'] || instTitleNode['subtitle'];
-          if (st) instSubStr = typeof st === 'object' ? (st.value || JSON.stringify(st)) : String(st);
-        }
-
-        // Provision activity / publication (no fabrication: undefined if missing)
-        const provAgent = instN['bf:provisionActivity']?.['bf:agent']?.['rdfs:label'] ||
-          instN['provisionActivity']?.['agent'] ||
-          instN['publisher'];
-        const publisherName = provAgent && typeof provAgent === 'string' ? provAgent.trim() : undefined;
-
-        const provDate = instN['bf:provisionActivity']?.['bf:date'] ||
-          instN['bf:provisionActivity']?.['bflc:simpleDate'] ||
-          instN['publicationYear'] ||
-          instN['publicationDate'] ||
-          instN['copyrightDate'] ||
-          workNode['originDate'];
-        const pubYear = provDate && typeof provDate === 'string' ? provDate.trim() : undefined;
-
-        const provPlace = instN['bf:provisionActivity']?.['bf:place']?.['rdfs:label'] ||
-          instN['place'] ||
-          instN['placeOfPublication'] ||
-          instN['publicationPlace'];
-        const pubPlace = provPlace && typeof provPlace === 'string' ? provPlace.trim() : undefined;
-
-        // Extent & Carrier
-        const extRaw = instN['extent'] || instN['bf:extent']?.['rdfs:label'] || instN['bf:extent']?.['value'];
-        const extentVal = extRaw && typeof extRaw === 'string' ? extRaw.trim() : undefined;
-
-        const carrierRaw = instN['carrier'] || instN['carrierType'] || instN['bf:carrier']?.['rdfs:label'];
-        const carrierVal = carrierRaw && typeof carrierRaw === 'string' ? carrierRaw.trim() : undefined;
-
-        const dimRaw = instN['dimensions'] || instN['bf:dimensions'];
-        const dimVal = dimRaw && typeof dimRaw === 'string' ? dimRaw.trim() : undefined;
-
-        // Classification & Call Number
-        const shelfRaw = instN['shelfMark'] || instN['classification'] || instN['bf:classification']?.['rdfs:label'];
-        const shelfMarkVal = shelfRaw && typeof shelfRaw === 'string' ? shelfRaw.trim() : undefined;
-
-        const locRaw = instN['shelfLocation'] || instN['heldBy'];
-        const shelfLocVal = locRaw && typeof locRaw === 'string' ? locRaw.trim() : undefined;
-
-        // ISBN
-        let isbnVal: string | undefined = instN['isbn'] || instN['identifiedBy']?.['isbn'];
-        if (!isbnVal && Array.isArray(instN['bf:identifiedBy'])) {
-          const isbnObj = instN['bf:identifiedBy'].find((x: any) => x && (x['@type'] === 'bf:Isbn' || x['@type'] === 'Isbn'));
-          if (isbnObj) isbnVal = isbnObj['rdf:value'] || isbnObj['value'];
-        }
-
-        // Real items connected to this instance
-        const instanceItems: OpacHoldingItem[] = [];
-
-        // Check embedded bf:hasItem
-        const rawHasItem = instN['bf:hasItem'] || instN['hasItem'];
-        const embeddedItems = Array.isArray(rawHasItem) ? rawHasItem : (rawHasItem ? [rawHasItem] : []);
-
-        // Also check graph items referencing this instance
-        const matchedGraphItems = allItemNodes.filter((itNode: any) => {
-          const itOf = itNode['bf:itemOf'] || itNode['itemOf'];
-          const itOfId = typeof itOf === 'object' ? itOf?.['@id'] : itOf;
-          return itOfId === instN['@id'] || (allInstanceNodes.length === 1);
-        });
-
-        const combinedItemCandidates = [...embeddedItems, ...matchedGraphItems];
-        const seenItemIds = new Set<string>();
-
-        combinedItemCandidates.forEach((rawIt, itIdx) => {
-          const itNode = deref(rawIt);
-          if (!itNode || typeof itNode !== 'object') return;
-          const itemId = itNode['@id'] ? itNode['@id'].replace(/^.*[/#]/, '') : `item-${instId}-${itIdx + 1}`;
-          if (seenItemIds.has(itemId)) return;
-          seenItemIds.add(itemId);
-
-          // The copy as the editor's Copies panel writes it (bf:heldBy, bf:shelfMark, bf:Barcode …).
-          const copy = nodeToCopy(itNode);
-          const itAccessUrlRaw = itNode['accessUrl'] || itNode['bf:electronicLocator'];
-          const itAccessUrl = typeof itAccessUrlRaw === 'string' ? itAccessUrlRaw : itAccessUrlRaw?.['@id'];
-          // An empty Item (the form's placeholder) is not a copy a reader can ask for.
-          if (!hasCopyData(copy) && !itAccessUrl && !shelfMarkVal && !shelfLocVal) return;
-          const itHeldBy = [copy.library, copy.location].filter(Boolean).join(' — ') || shelfLocVal;
-          const itShelfMark = copy.shelfMark || shelfMarkVal;
-          const itBarcode = copy.barcode || undefined;
-
-          // Honest status determination: only 'digital_access' if URL exists, or reference_only if marked
-          let itStatus: 'available' | 'reference_only' | 'digital_access' | 'not_connected' = 'not_connected';
-          if (itAccessUrl) {
-            itStatus = 'digital_access';
-          } else if (copy.referenceOnly || instN['holdingStatus'] === 'reference_only') {
-            itStatus = 'reference_only';
-          } else if (itNode['status'] === 'available') {
-            itStatus = 'available';
-          }
-
-          const itemEntity: OpacHoldingItem = {
-            id: itemId,
-            uri: getEntityIri('item', itemId),
-            instanceId: instId,
-            heldBy: itHeldBy,
-            shelfMark: itShelfMark,
-            barcode: itBarcode,
-            copyNumber: copy.copyNumber || undefined,
-            immediateAcquisition: itNode['immediateAcquisition'] || itNode['bf:immediateAcquisition'],
-            acquisitionSource: itNode['acquisitionSource'] || itNode['bf:acquisitionSource'],
-            extent: itNode['extent'] || extentVal,
-            dimensions: itNode['dimensions'] || dimVal,
-            notation: itNode['notation'] || instN['notation'],
-            notes: Array.isArray(itNode['notes']) ? itNode['notes'] : (copy.note ? [copy.note] : []),
-            status: itStatus,
-            accessUrl: itAccessUrl
-          };
-
-          instanceItems.push(itemEntity);
-          workHoldingItems.push(itemEntity);
-        });
-
-        // Determine Instance holdingStatus honestly
-        let instHoldingStatus: 'available' | 'reference_only' | 'digital_access' | 'not_connected' = 'not_connected';
-        if (instanceItems.some(it => it.status === 'digital_access')) {
-          instHoldingStatus = 'digital_access';
-        } else if (instanceItems.some(it => it.status === 'reference_only')) {
-          instHoldingStatus = 'reference_only';
-        } else if (instanceItems.some(it => it.status === 'available')) {
-          instHoldingStatus = 'available';
-        }
-
-        instancesList.push({
-          id: instId,
-          uri: getEntityIri('instance', instId),
-          title: instTitleStr,
-          subtitle: instSubStr || undefined,
-          workId: workId,
-          workTitle: titleStr,
-          publisher: publisherName,
-          publicationPlace: pubPlace,
-          publicationYear: pubYear,
-          extent: extentVal,
-          dimensions: dimVal,
-          carrierType: carrierVal,
-          callNumber: shelfMarkVal,
-          shelfLocation: shelfLocVal,
-          isbn: isbnVal,
-          holdingStatus: instHoldingStatus,
-          items: instanceItems
-        });
-      });
-
-      // 8. Extract real BIBFRAME relationships (only when present in source data)
-      const relatedWorks: OpacBibframeRelation[] = [];
-
-      const exprOfNode = deref(workNode['bf:expressionOf'] || workNode['expressionOf']);
-      if (exprOfNode) {
-        const hUri = typeof exprOfNode === 'object' ? (exprOfNode['@id'] || '') : String(exprOfNode);
-        const hLabel = typeof exprOfNode === 'object' ? (exprOfNode['bflc:aap'] || exprOfNode['rdfs:label'] || exprOfNode['title'] || '') : String(exprOfNode);
-        if (hLabel || hUri) {
-          relatedWorks.push({
-            predicate: 'bf:expressionOf',
-            predicateLabel: 'المجمع التعبيري العام (Expression Hub)',
-            targetTitle: hLabel || `${titleStr} — مجمع تعبيري`,
-            targetUri: hUri || undefined,
-            targetType: 'bf:Hub'
-          });
-        }
-      }
-
-      const relToNode = deref(workNode['bf:relatedTo'] || workNode['relatedTo'] || instanceNode['bf:relatedTo'] || instanceNode['relatedTo']);
-      if (relToNode) {
-        const rUri = typeof relToNode === 'object' ? relToNode['@id'] : undefined;
-        const rLabel = typeof relToNode === 'object' ? (relToNode['rdfs:label'] || relToNode['title'] || '') : String(relToNode);
-        if (rLabel || rUri) {
-          relatedWorks.push({
-            predicate: 'bf:relatedTo',
-            predicateLabel: 'عمل مرجعي وتوثيق ببليوغرافي (Related Work)',
-            targetTitle: rLabel || 'عمل مرجعي مرتبط',
-            targetUri: rUri,
-            targetType: 'bf:Work'
-          });
-        }
-      }
-
-      const derivNode = deref(workNode['bf:hasDerivative'] || workNode['hasDerivative']);
-      if (derivNode) {
-        const dUri = typeof derivNode === 'object' ? derivNode['@id'] : undefined;
-        const dLabel = typeof derivNode === 'object' ? (derivNode['rdfs:label'] || derivNode['title'] || '') : String(derivNode);
-        if (dLabel || dUri) {
-          relatedWorks.push({
-            predicate: 'bf:hasDerivative',
-            predicateLabel: 'شرح / مصنف مشتق (Derivative Work)',
-            targetTitle: dLabel || 'مصنف مشتق',
-            targetUri: dUri,
-            targetType: 'bf:Work'
-          });
-        }
-      }
-
-      const seriesNode = deref(workNode['bf:hasSeries'] || workNode['hasSeries'] || instanceNode['bf:hasSeries'] || instanceNode['hasSeries']);
-      let seriesStr: string | undefined = undefined;
-      if (seriesNode) {
-        const sLabel = typeof seriesNode === 'object' ? (seriesNode['bf:title'] || seriesNode['title'] || seriesNode['rdfs:label'] || '') : String(seriesNode);
-        const sNum = typeof seriesNode === 'object' ? seriesNode['number'] : '';
-        seriesStr = sLabel ? `${sLabel}${sNum ? ' — ' + sNum : ''}` : undefined;
-        if (sLabel) {
-          relatedWorks.push({
-            predicate: 'bf:hasSeries',
-            predicateLabel: 'سلسلة ببليوغرافية (Monographic Series)',
-            targetTitle: seriesStr || sLabel,
-            targetType: 'bf:Series',
-            details: sNum ? `رقم السلسلة: ${sNum}` : undefined
-          });
-        }
-      }
-
-      const partOfNode = deref(workNode['bf:partOf'] || workNode['partOf'] || instanceNode['bf:partOf'] || instanceNode['partOf']);
-      if (partOfNode) {
-        const pLabel = typeof partOfNode === 'object' ? (partOfNode['rdfs:label'] || '') : String(partOfNode);
-        if (pLabel) {
-          relatedWorks.push({
-            predicate: 'bf:partOf',
-            predicateLabel: 'مجموعة وحاوية الحفظ (Collection / Fond)',
-            targetTitle: pLabel,
-            targetType: 'bf:Collection'
-          });
-        }
-      }
-
-      const hasPartNode = deref(workNode['bf:hasPart'] || workNode['hasPart'] || instanceNode['bf:hasPart'] || instanceNode['hasPart']);
-      if (hasPartNode) {
-        const hpLabel = typeof hasPartNode === 'object' ? (hasPartNode['rdfs:label'] || '') : String(hasPartNode);
-        if (hpLabel) {
-          relatedWorks.push({
-            predicate: 'bf:hasPart',
-            predicateLabel: 'قسم / جزء من العمل (Constituent Part)',
-            targetTitle: hpLabel,
-            targetType: 'bf:Part'
-          });
-        }
-      }
-
-      const hasExpNode = deref(workNode['bf:hasExpression'] || workNode['hasExpression']);
-      if (hasExpNode) {
-        const heLabel = typeof hasExpNode === 'object' ? (hasExpNode['rdfs:label'] || '') : String(hasExpNode);
-        if (heLabel) {
-          relatedWorks.push({
-            predicate: 'bf:hasExpression',
-            predicateLabel: 'تعبير محفوظ معتمد (Realized Expression)',
-            targetTitle: heLabel,
-            targetType: 'bf:Instance'
-          });
-        }
-      }
-
-      // 9. Codicological & Bibliographic Notes
-      const notesList: string[] = [];
-      let incipitStr: string | undefined = undefined;
-      let explicitStr: string | undefined = undefined;
-
-      const rawNotes = [
-        ...(Array.isArray(workNode['bf:note']) ? workNode['bf:note'] : [workNode['bf:note']]),
-        ...(Array.isArray(instanceNode['bf:note']) ? instanceNode['bf:note'] : [instanceNode['bf:note']]),
-        ...(Array.isArray(workNode['note']) ? workNode['note'] : (typeof workNode['note'] === 'string' ? workNode['note'].split('\n') : [])),
-        ...(Array.isArray(instanceNode['note']) ? instanceNode['note'] : (typeof instanceNode['note'] === 'string' ? instanceNode['note'].split('\n') : []))
-      ].filter(Boolean);
-
-      for (const n of rawNotes) {
-        const nLabel = typeof n === 'object' ? (n['rdfs:label'] || n['value'] || '') : String(n);
-        if (nLabel && !notesList.includes(nLabel)) {
-          notesList.push(nLabel);
-          if (nLabel.includes('أوله') || nLabel.includes('Incipit')) incipitStr = nLabel;
-          if (nLabel.includes('آخره') || nLabel.includes('Explicit')) explicitStr = nLabel;
-        }
-      }
-
-      // 10. Origin Date & Era
-      const originDateVal = typeof workNode['originDate'] === 'string' ? workNode['originDate'] : (instancesList[0]?.publicationYear || undefined);
-      let eraStr: string | undefined = undefined;
-      if (originDateVal) {
-        const yearNum = parseInt(originDateVal.replace(/[^0-9]/g, '').slice(0, 4), 10);
-        if (yearNum > 0) {
-          if (yearNum >= 2000) eraStr = 'القرن الحادي والعشرون (2000+)';
-          else if (yearNum >= 1900) eraStr = 'القرن العشرون';
-          else if (yearNum >= 1800) eraStr = 'القرن التاسع عشر';
-          else if (yearNum >= 1600) eraStr = 'القرن السابع عشر الميلادي';
-          else if (yearNum >= 1000) eraStr = 'العصر الإسلامي الوسيط';
-        }
-      }
-
-      // 11. Raw RDF Triples (derived strictly from real properties)
-      const rawTriples: Array<{ subject: string; predicate: string; object: string; objectUri?: string }> = [
-        { subject: workId, predicate: 'rdf:type', object: 'bf:Work / bf:Text', objectUri: 'http://id.loc.gov/ontologies/bibframe/Work' },
-        { subject: workId, predicate: 'bf:title', object: titleStr }
-      ];
-
-      if (primaryCreatorName) {
-        rawTriples.push({
-          subject: workId,
-          predicate: 'bf:contribution',
-          object: `${primaryCreatorName} (${primaryRole})`,
-          objectUri: primaryCreatorEntity.uri
-        });
-      }
-
-      const langCode = workNode['bf:language']?.['@id'] || workNode['language'] || 'ara';
-      rawTriples.push({
-        subject: workId,
-        predicate: 'bf:language',
-        object: langCode === 'ara' ? 'العربية (ara)' : langCode,
-        objectUri: `http://id.loc.gov/vocabulary/languages/${langCode}`
-      });
-
-      const classLccVal = workNode['classification'] || workNode['bf:classification']?.['rdfs:label'] || instancesList[0]?.callNumber;
-      if (classLccVal) {
-        rawTriples.push({ subject: workId, predicate: 'bf:classification', object: classLccVal });
-      }
-
-      subjectsList.forEach(s => {
-        rawTriples.push({ subject: workId, predicate: 'bf:subject', object: s.label, objectUri: s.uri });
-      });
-
-      relatedWorks.forEach(rw => {
-        rawTriples.push({ subject: workId, predicate: rw.predicate, object: rw.targetTitle, objectUri: rw.targetUri });
-      });
-
-      instancesList.forEach(inst => {
-        rawTriples.push({ subject: inst.id, predicate: 'bf:instanceOf', object: workId });
-        (inst.items || []).forEach(it => {
-          rawTriples.push({
-            subject: inst.id,
-            predicate: 'bf:hasItem',
-            object: `${it.heldBy || 'Item'} [${it.shelfMark || it.id}]`,
-            objectUri: it.uri
-          });
-        });
-      });
-
-      const firstPublisherName = instancesList[0]?.publisher;
-      const publisherEntity: OpacPublisherEntity | undefined = firstPublisherName ? {
-        id: `pub-${encodeURIComponent(firstPublisherName.slice(0, 30))}`,
-        name: firstPublisherName,
-        city: instancesList[0]?.publicationPlace,
-        worksCount: 1,
-        workIds: [workId]
-      } : undefined;
-
-      return {
-        id: workId,
-        // The cover stored for the record (uploaded, or from Open Library / Google Books), if any.
-        ...(typeof recordObj.coverUrl === 'string' && recordObj.coverUrl ? { coverUrl: recordObj.coverUrl } : {}),
-        uri: getEntityIri('work', workId),
-        canonicalMoonUri: `moon:work:${workId}`,
-        title: titleStr,
-        subtitle: subtitleStr || undefined,
-        language: langCode,
-        languageLabel: langCode === 'ara' ? 'العربية (Arabic)' : (langCode === 'eng' ? 'الإنجليزية (English)' : langCode),
-        summaryArabic: summaryStr || undefined,
-        originDate: originDateVal,
-        era: eraStr,
-        primaryCreator: primaryCreatorEntity,
-        contributors: contributorsList,
-        subjects: subjectsList,
-        instances: instancesList,
-        publisher: publisherEntity,
-        classificationDdc: workNode['classificationDdc'] || workNode['bf:classificationDdc'],
-        classificationLcc: classLccVal,
-        tableOfContents: tocStr || undefined,
-        series: seriesStr,
-        notes: notesList,
-        incipit: incipitStr,
-        explicit: explicitStr,
-        extent: instancesList[0]?.extent,
-        dimensions: instancesList[0]?.dimensions,
-        notation: workNode['notation'] || instanceNode['notation'],
-        adminMetadata: workNode['adminMetadata'] || 'Wolf Moon OPAC | BIBFRAME 2.0',
-        relatedWorks: relatedWorks,
-        holdingItems: workHoldingItems,
-        rawBibframeTriples: rawTriples,
-        source: recordObj.source || 'wolf-moon',
-        catalogingInterface: recordObj.metadata?.catalogingInterface || 'Wolf Moon Cataloger',
-        createdAt: recordObj.metadata?.created || recordObj.saved || new Date().toISOString(),
-        modifiedAt: recordObj.metadata?.modified || recordObj.saved || new Date().toISOString(),
-        document: doc
-      };
-    } catch (err) {
-      console.warn('Error parsing BIBFRAME document for OPAC:', err);
-      return null;
-    }
+    // The reader is shared with the server (supabase/functions/server/opacWork.tsx); the page gives its own address.
+    return workFromRecord(recordObj, { base: getCatalogBaseUri() });
   }
 
   /**
@@ -2089,6 +596,8 @@ class WolfMoonOpacService {
             existing.workIds.push(work.id);
             existing.worksCount = existing.workIds.length;
           }
+          existing.authorityLinks = [...new Set([...(existing.authorityLinks || []), ...(creator.authorityLinks || [])])];
+          existing.otherNames = [...new Set([...(existing.otherNames || []), ...(creator.otherNames || [])])];
         }
       }
 
@@ -2107,6 +616,7 @@ class WolfMoonOpacService {
             existing.workIds.push(work.id);
             existing.worksCount = existing.workIds.length;
           }
+          existing.authorityLinks = [...new Set([...(existing.authorityLinks || []), ...(contrib.authorityLinks || [])])];
         }
       }
 
@@ -2310,58 +820,13 @@ class WolfMoonOpacService {
     }
 
     if (qNorm) {
-      filtered = filtered.filter(w => {
-        const titleNorm = normalizeArabic(w.title);
-        const subtitleNorm = normalizeArabic(w.subtitle || '');
-        const creatorNorm = normalizeArabic(w.primaryCreator.nameArabic);
-        const creatorEn = (w.primaryCreator.nameEnglish || '').toLowerCase();
-        const summaryNorm = normalizeArabic(w.summaryArabic || '');
-        const matchedSubject = w.subjects.find(s => normalizeArabic(s.label).includes(qNorm));
-        const matchedInstance = w.instances.find(i => 
-          (i.publisher && normalizeArabic(i.publisher).includes(qNorm)) ||
-          (i.carrierType && normalizeArabic(i.carrierType).includes(qNorm)) ||
-          (i.isbn && i.isbn.includes(rawQ)) ||
-          (i.callNumber && i.callNumber.toLowerCase().includes(rawQ.toLowerCase()))
-        );
-
-        let reason = '';
-        let matchScore = 0;
-
-        if (titleNorm.startsWith(qNorm) || titleNorm === qNorm) {
-          reason = `تطابق تام في العنوان: "${w.title}"`;
-          matchScore = 100;
-        } else if (titleNorm.includes(qNorm)) {
-          reason = `تطابق في العنوان: "${w.title}"`;
-          matchScore = 80;
-        } else if (creatorNorm.includes(qNorm) || creatorEn.includes(rawQ.toLowerCase())) {
-          reason = `تطابق في اسم المؤلف: "${w.primaryCreator.nameArabic}"`;
-          matchScore = 70;
-        } else if (matchedSubject) {
-          reason = `تطابق في رأس الموضوع المقنن: "${matchedSubject.label}"`;
-          matchScore = 60;
-        } else if (subtitleNorm.includes(qNorm)) {
-          reason = `تطابق في العنوان الفرعي: "${w.subtitle}"`;
-          matchScore = 50;
-        } else if (matchedInstance?.isbn && matchedInstance.isbn.includes(rawQ)) {
-          reason = `تطابق في المعرف المعياري (ISBN): ${matchedInstance.isbn}`;
-          matchScore = 90;
-        } else if (matchedInstance?.callNumber && matchedInstance.callNumber.toLowerCase().includes(rawQ.toLowerCase())) {
-          reason = `تطابق في رمز الرف والتصنيف: ${matchedInstance.callNumber}`;
-          matchScore = 75;
-        } else if (matchedInstance?.publisher && normalizeArabic(matchedInstance.publisher).includes(qNorm)) {
-          reason = `تطابق في جهة النشر: "${matchedInstance.publisher}"`;
-          matchScore = 40;
-        } else if (summaryNorm.includes(qNorm)) {
-          reason = `تطابق في الملخص الفكري والمضمون`;
-          matchScore = 30;
-        }
-
-        if (matchScore > 0) {
-          w.matchReason = reason;
-          (w as any)._matchScore = matchScore;
-          return true;
-        }
-        return false;
+      // Every word, in any field and order, ignoring accents and spelling variants (see ../opac/searchIndex.ts).
+      // Nothing at all: the same words with one typing slip each ("Bagdad", "Gilgamesch"). The same code as the
+      // server's catalogue results (opacResults.tsx).
+      filtered = searchHits(filtered, parsedQuery.freeText || rawQ).map(h => {
+        h.work.matchReason = h.reason;
+        (h.work as any)._matchScore = h.score;
+        return h.work;
       });
     } else if (parsedQuery.clauses.length === 0) {
       // Clear matchReason when no query is typed
@@ -2495,6 +960,14 @@ class WolfMoonOpacService {
       pageSize: safePageSize, 
       facets 
     };
+  }
+
+  /**
+   * When nothing has every word typed: the works that have some of them, the ones with most words first. Only for two
+   * or more words (one word that matches nothing has no partial match).
+   */
+  public partialMatches(query: string, limit: number = 6): OpacWorkEntity[] {
+    return sharedPartialMatches(this.works, query, limit);
   }
 
   /**
@@ -2649,8 +1122,11 @@ class WolfMoonOpacService {
       };
     }
 
-    // 1. Matching Works
-    const matchingWorks = this.works.filter(w => {
+    // 1. Matching Works. Searching everything uses the same word-based search as the results page.
+    const matchingWorks = (scope === 'all'
+      ? this.works.map(w => ({ w, m: matchWork(w, rawQ) })).filter(x => x.m).sort((a, b) => b.m!.score - a.m!.score).map(x => x.w)
+      : this.works).filter(w => {
+      if (scope === 'all') return true;
       const tNorm = normalizeArabic(w.title);
       const subNorm = normalizeArabic(w.subtitle || '');
       const cNorm = normalizeArabic(w.primaryCreator.nameArabic);
@@ -2679,26 +1155,15 @@ class WolfMoonOpacService {
     });
 
     // 2. Matching Persons
-    const matchingPersons = this.getAllPersons().filter(p => {
-      const pNorm = normalizeArabic(p.nameArabic);
-      const enNorm = (p.nameEnglish || '').toLowerCase();
-      const bioNorm = normalizeArabic(p.bioArabic || '');
-      return pNorm.includes(q) || enNorm.includes(rawQ.toLowerCase()) || bioNorm.includes(q);
-    });
+    const matchingPersons = this.getAllPersons().filter(p =>
+      allWordsIn(rawQ, p.name, p.nameArabic, p.nameEnglish, ...(p.otherNames || []), ...entityNamesOf([p.uri, ...(p.authorityLinks || [])]), p.bioArabic, p.bioEnglish));
 
     // 3. Matching Subjects
-    const matchingSubjects = this.getAllSubjects().filter(s => {
-      const sNorm = normalizeArabic(s.label);
-      const enNorm = (s.labelEnglish || '').toLowerCase();
-      return sNorm.includes(q) || enNorm.includes(rawQ.toLowerCase()) || (s.notationDdc && s.notationDdc.includes(rawQ));
-    });
+    const matchingSubjects = this.getAllSubjects().filter(s =>
+      allWordsIn(rawQ, s.label, s.labelEnglish, ...entityNamesOf([(s as any).uri])) || !!(s.notationDdc && s.notationDdc.includes(rawQ)));
 
     // 4. Matching Publishers
-    const matchingPublishers = this.getAllPublishers().filter(pub => {
-      const pubNorm = normalizeArabic(pub.name);
-      const cityNorm = normalizeArabic(pub.city || '');
-      return pubNorm.includes(q) || cityNorm.includes(q);
-    });
+    const matchingPublishers = this.getAllPublishers().filter(pub => allWordsIn(rawQ, pub.name, pub.city));
 
     const totalMatches = matchingWorks.length + matchingPersons.length + matchingSubjects.length + matchingPublishers.length;
 
@@ -3315,6 +1780,14 @@ class WolfMoonOpacService {
     } catch {
       return [];
     }
+  }
+
+  /** Replaces the saved books (after a reader signs in, with their account's list). */
+  public setBookbagIds(ids: string[]): void {
+    try {
+      if (typeof window !== 'undefined') localStorage.setItem(this.bookbagKey, JSON.stringify(ids));
+    } catch {}
+    this.notify();
   }
 
   public getBookbagWorks(): OpacWorkEntity[] {

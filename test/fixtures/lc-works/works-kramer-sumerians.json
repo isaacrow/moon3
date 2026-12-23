@@ -1,0 +1,50 @@
+{
+ "q": "kramer sumerians*",
+ "count": 1,
+ "pagesize": 10,
+ "start": 1,
+ "sortmethod": "rank",
+ "searchtype": "keyword",
+ "directory": "/resources/works/",
+ "hits": [
+  {
+   "suggestLabel": "Kramer, Samuel Noah, 1897-1990. The Sumerians",
+   "uri": "http://id.loc.gov/resources/works/278738",
+   "aLabel": "Kramer, Samuel Noah, 1897-1990. The Sumerians",
+   "vLabel": "",
+   "sLabel": "",
+   "code": "",
+   "token": "278738",
+   "rank": "8036",
+   "more": {
+    "aaps": [
+     "Kramer, Samuel Noah, 1897-1990. The Sumerians"
+    ],
+    "varianttitles": [],
+    "contributors": [
+     "Kramer, Samuel Noah, 1897-1990"
+    ],
+    "rdftypes": [
+     "Work",
+     "Text",
+     "Monograph"
+    ],
+    "collections": [],
+    "languages": [
+     "mlang:eng"
+    ],
+    "pubdates": [
+     "1963"
+    ],
+    "lcc": "",
+    "subjects": [
+     "Sumerians"
+    ],
+    "instance": "http://id.loc.gov/resources/instances/278738",
+    "lastmods": [
+     "2021-08-17"
+    ]
+   }
+  }
+ ]
+}
