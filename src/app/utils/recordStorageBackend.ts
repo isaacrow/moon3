@@ -393,6 +393,17 @@ export async function saveRecord(record: BIBFRAMERecord, cataloger?: string, opt
 /** One record as the server lists it (JSON-LD @graph), in the app's work/instance form (catalogueRecord.tsx). */
 const fromServerRecord = (serverRecord: any): SavedRecord => asCatalogueRecord(serverRecord) as SavedRecord;
 
+/** One published record as the server gives it, or null when it is not published or the server cannot be reached. */
+export async function getPublishedEntry(id: string): Promise<any | null> {
+  try {
+    const response = await fetch(`${API_BASE}/records/${encodeURIComponent(id)}?view=published`, { headers: moonHeaders() });
+    const record = response.ok ? await response.json() : null;
+    return record?.id === id && !getDeletedRecordIds().has(id) ? record : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Every record from the server, merged with this browser's local copies. With `published`, only what
  * the public catalogue shows: each published record at its published version (an edit waiting for

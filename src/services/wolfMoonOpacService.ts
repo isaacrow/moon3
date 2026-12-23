@@ -20,7 +20,7 @@ import { AISuggestionProfile, saveAuthorityProfileToMoonSystem } from './authorF
 import { workFromRecord, entityIri, normalizeArabic, type EntityKind, type OpacPersonEntity, type OpacSubjectEntity, type OpacPublisherEntity, type OpacInstanceEntity, type OpacBibframeRelation, type OpacHoldingItem, type OpacWorkEntity } from '../../supabase/functions/server/opacWork.tsx';
 export { normalizeArabic };
 export type { EntityKind, OpacPersonEntity, OpacSubjectEntity, OpacPublisherEntity, OpacInstanceEntity, OpacBibframeRelation, OpacHoldingItem, OpacWorkEntity };
-import { getAllRecords } from '../app/utils/recordStorageBackend';
+import { getAllRecords, getPublishedEntry } from '../app/utils/recordStorageBackend';
 import { FOLIO_ENABLED, VUFIND_ENABLED } from '../app/utils/integrations';
 import { buildW3CJsonLd, BIBFRAME_JSONLD_CONTEXT } from './w3cJsonLdBuilder';
 import { finishForExport } from './bibframeNormalizer';
@@ -149,8 +149,26 @@ class WolfMoonOpacService {
     lastSyncedAt: new Date().toISOString()
   };
 
-  constructor() {
-    this.initDatabase();
+  // Nothing is loaded until a page asks (initDatabase): a list of results or one book's page opens with only the
+  // records it shows, from the server.
+  private loading: Promise<void> | null = null;
+  /** Books already received on their own (a page of results, one book), before the whole catalogue is here. */
+  private early = new Map<string, OpacWorkEntity>();
+
+  /** Keeps books that came on their own, so opening one shows it at once. */
+  public keepEarly(works: OpacWorkEntity[]): void {
+    for (const w of works) this.early.set(w.id, w);
+  }
+
+  /** One published book from the server, before the whole catalogue is here; null when it cannot be had alone. */
+  public async loadOne(id: string): Promise<OpacWorkEntity | null> {
+    const have = this.getWorkByIdOrUri(id);
+    if (have) return have;
+    const record = await getPublishedEntry(id);
+    const work = record ? this.catalogueWorksFrom([record])[0] : undefined;
+    if (!work || work.id !== id) return null;
+    this.keepEarly([work]);
+    return work;
   }
 
   public getEcosystemTelemetry(): OpacEcosystemTelemetry {
@@ -236,6 +254,14 @@ class WolfMoonOpacService {
    */
   public async initDatabase(forceReload: boolean = false): Promise<void> {
     if (this.initialized && !forceReload) return;
+    // Two parts of a page asking at once share one download.
+    if (this.loading && !forceReload) return this.loading;
+    const run = this.loadDatabase().finally(() => { if (this.loading === run) this.loading = null; });
+    this.loading = run;
+    return run;
+  }
+
+  private async loadDatabase(): Promise<void> {
 
     const gatheredWorks: OpacWorkEntity[] = [];
 
@@ -671,7 +697,7 @@ class WolfMoonOpacService {
       w.id === idOrUri || 
       w.uri === idOrUri || 
       w.canonicalMoonUri === idOrUri
-    );
+    ) || (this.initialized ? undefined : this.early.get(idOrUri));
   }
 
   /**

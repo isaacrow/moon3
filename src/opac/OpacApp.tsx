@@ -321,7 +321,6 @@ export function OpacApp({ onOpenEditor }: { onOpenEditor?: () => void }) {
 
   useEffect(() => {
     let alive = true;
-    wolfMoonOpacService.initDatabase().then(() => { if (alive) { setReady(true); setRev(r => r + 1); } });
     const off = wolfMoonOpacService.subscribe(() => { setReady(true); setRev(r => r + 1); });
     // Every entity's names, so a search in one script finds books whose people and subjects carry the other
     // ("Ibn Khaldun" = "ابن خلدون"). The search works without them; when they arrive, results are made again.
@@ -334,6 +333,23 @@ export function OpacApp({ onOpenEditor }: { onOpenEditor?: () => void }) {
     if (!(document as any).startViewTransition) document.documentElement.classList.add('no-vt');
     return () => { alive = false; off(); window.removeEventListener('popstate', onPop); };
   }, []);
+
+  // The whole catalogue is downloaded only when something on the page needs every book: a list of results or one
+  // book's page opens with just the records it shows. (The list asks for the rest itself: Results.)
+  const [needAll, setNeedAll] = useState(false);
+  const loadAll = useCallback(() => setNeedAll(true), []);
+  const listAlone = view.mode === 'search' && serverSearchable(view.query, view.params ?? window.location.search);
+  useEffect(() => {
+    if (ready || (!needAll && listAlone)) return;
+    let alive = true;
+    // A book's page shows the book first; its neighbours on the shelf and related books come with the rest.
+    const first = view.mode === 'work'
+      ? wolfMoonOpacService.loadOne(view.id).then((w) => { if (alive && w) setRev(r => r + 1); })
+      : Promise.resolve();
+    first.finally(() => wolfMoonOpacService.initDatabase()).then(() => { setReady(true); setRev(r => r + 1); });
+    return () => { alive = false; };
+  }, [ready, needAll, listAlone, view]);
+  useEffect(() => { if (savedOpen || readerOpen) loadAll(); }, [savedOpen, readerOpen, loadAll]);
 
   // One visit per page opened (a link, Back or Forward, or the first load). The first one also says what kind of
   // device, language and source the reader has; a result opened from a search says which place it was in the list.
@@ -394,7 +410,7 @@ export function OpacApp({ onOpenEditor }: { onOpenEditor?: () => void }) {
     if (view.mode !== 'work') document.title = titles[view.mode];
   }, [view, lang]);
 
-  const ctx: Ctx = { go, saved, toggleSave, say, rev, openAccount: setReaderOpen };
+  const ctx: Ctx = { go, saved, toggleSave, say, rev, openAccount: setReaderOpen, loadAll };
 
   return (
     <div className="app" dir={lang === 'ar' ? 'rtl' : 'ltr'} lang={lang} key={lang}>
@@ -449,7 +465,7 @@ export function OpacApp({ onOpenEditor }: { onOpenEditor?: () => void }) {
       <main>
         {/* The home page shows at once (its search box ready to type in) and stays the same element when the books
             arrive, so what a reader has typed is kept; every other view waits for the catalogue. */}
-        {!ready && view.mode !== 'home' && !(view.mode === 'search' && serverSearchable(view.query, view.params ?? window.location.search)) ? <Loading /> : (
+        {!ready && view.mode !== 'home' && !listAlone && !(view.mode === 'work' && wolfMoonOpacService.getWorkByIdOrUri(view.id)) ? <Loading /> : (
           <div className="view" key={viewKey(view)}>
             {view.mode === 'home' && <Home ctx={ctx} loading={!ready} />}
             {/* The same element before and after the catalogue arrives: the server's results give way to the page's own. */}
@@ -486,6 +502,8 @@ export function OpacApp({ onOpenEditor }: { onOpenEditor?: () => void }) {
 
 type Ctx = {
   go: (v: View) => void;
+  /** Downloads the whole catalogue, for what needs every book (suggestions, a field search, the saved list). */
+  loadAll: () => void;
   saved: string[];
   toggleSave: (id: string) => void;
   say: (m: string) => void;
@@ -644,7 +662,7 @@ function SearchBox({ ctx, initial = '', autoFocus, compact, initialField = 'all'
           id="opac-q" ref={inputRef} value={q} autoFocus={autoFocus} autoComplete="off"
           placeholder={t('عنوان، مؤلف، موضوع، أو رقم ISBN', 'Title, author, subject or ISBN')}
           onChange={e => { setQ(e.target.value); setOpen(true); setActive(-1); }}
-          onFocus={() => setOpen(true)}
+          onFocus={() => { ctx.loadAll(); setOpen(true); }}
           onKeyDown={e => {
             if (e.key === 'ArrowDown') { e.preventDefault(); setActive(a => Math.min(a + 1, items.length - 1)); }
             if (e.key === 'ArrowUp') { e.preventDefault(); setActive(a => Math.max(a - 1, -1)); }
@@ -1164,7 +1182,7 @@ interface ShownResults {
  * The server's results for a plain search (opacResults.tsx: the page's own code on the same records), while the whole
  * catalogue is still arriving; null until they come, and when the server cannot give them (the page then waits).
  */
-function useServerResults(ask: { query: string; sel: Selection; sort: SortKey; page: number; grouped: boolean; lang: OpacLang } | null): ShownResults | null {
+function useServerResults(ask: { query: string; sel: Selection; sort: SortKey; page: number; grouped: boolean; lang: OpacLang } | null, onFail: () => void): ShownResults | null {
   const [state, setState] = useState<ShownResults | null>(null);
   const key = ask ? JSON.stringify(ask) : '';
   useEffect(() => {
@@ -1181,9 +1199,10 @@ function useServerResults(ask: { query: string; sel: Selection; sort: SortKey; p
     fetch(`${MOON_API}/records/search?${p.toString()}`, { headers: moonHeaders(), signal: ctrl.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (!d || !Array.isArray(d.groups) || !d.counts) return;
+        if (!d || !Array.isArray(d.groups) || !d.counts) { onFail(); return; }
         const works = new Map(wolfMoonOpacService.catalogueWorksFrom(d.records || []).map((w) => [w.id, w]));
         for (const [id, reason] of Object.entries(d.reasons || {})) { const w = works.get(id); if (w) w.matchReason = String(reason); }
+        wolfMoonOpacService.keepEarly([...works.values()]);
         const pick = (ids: string[]) => (ids || []).map((id) => works.get(id)).filter((w): w is OpacWorkEntity => !!w);
         const groups = (d.groups as Array<{ key: string; lead: string; members: string[]; evidence: string[] }>).flatMap((g) => {
           const lead = works.get(g.lead);
@@ -1191,7 +1210,7 @@ function useServerResults(ask: { query: string; sel: Selection; sort: SortKey; p
         });
         setState({ groups, groupCount: d.groupCount, recordCount: d.recordCount, pages: d.pages, counts: d.counts, ids: d.ids || [], order: d.order || [], partial: pick(d.partial) });
       })
-      .catch(() => {});
+      .catch(() => { if (!ctrl.signal.aborted) onFail(); });
     return () => ctrl.abort();
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   // The last answer stays on screen while the next one (another filter, page or order) is on its way.
@@ -1233,7 +1252,9 @@ function Results({ ctx, query, ready }: { ctx: Ctx; query: string; ready: boolea
     [ready, matched, sel, sort, page, grouped, decisions, lang, partial],
   );
   // Exact words, a field and the advanced search need every book: they wait for the catalogue.
-  const remote = useServerResults(!ready && !exact && adv.inField === 'all' && !advanced && serverSearchable(query) ? { query, sel, sort, page, grouped, lang } : null);
+  const byServer = !exact && adv.inField === 'all' && !advanced && serverSearchable(query);
+  useEffect(() => { if (!ready && !byServer) ctx.loadAll(); }, [ready, byServer]); // eslint-disable-line react-hooks/exhaustive-deps
+  const remote = useServerResults(!ready && byServer ? { query, sel, sort, page, grouped, lang } : null, ctx.loadAll);
   const results: ShownResults | null = local || remote;
   const counts = results?.counts;
   const shown = results?.groups || [];
