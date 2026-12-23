@@ -4,6 +4,7 @@
  * - lost: no field with that tag came back;
  * - subfields lost: the field came back without one of its subfields;
  * - changed: the subfield came back with other words (punctuation and spacing aside).
+ * - an 880 (the Arabic form of a field) whose words did not come back is lost.
  * Fields Moon makes itself (001, 003, 005, 008, 040, 336-338 …) are left out of the comparison.
  * Kept free of the browser so CI and the tests can run it.
  */
@@ -31,7 +32,14 @@ export function roundTrip(r: MarcRecord, now?: Date): { back: MarcRecord; issues
   const back = bibframeToMarc(toMoonDocument(r) as any, { recordId: 'rt', now });
   const issues: RoundTripIssue[] = [];
   const out = back.fields.filter((f): f is DataField => !isControl(f));
+  // An 880 came back when one 880 of the result has all its words (names' roles, $e, are rebuilt, so not compared).
+  const letters = (v: string) => v.normalize('NFC').replace(/[\s\p{P}\p{S}\u200e\u200f\u202a-\u202e]/gu, '').toLowerCase();
+  const arabicForms = out.filter((g) => g.tag === '880').map((g) => g.subfields.filter(([d]) => !/\d/.test(d)).map(([, v]) => letters(v)).join('|'));
+  const cameBack = (f: DataField) => arabicForms.some((g) => f.subfields.every(([d, v]) => /[\de]/.test(d) || g.includes(letters(v))));
   for (const f of r.fields) {
+    if (!isControl(f) && f.tag === '880' && !cameBack(f)) {
+      issues.push({ tag: '880', kind: 'lost', before: f.subfields.map(([c, v]) => `$${c}${v}`).join('') });
+    }
     if (isControl(f) || SKIP.test(f.tag)) continue;
     const same = out.filter((g) => g.tag === f.tag);
     if (!same.length) { issues.push({ tag: f.tag, kind: 'lost' }); continue; }

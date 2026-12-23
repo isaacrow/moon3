@@ -284,6 +284,9 @@ export function fromServerRecord(serverRecord: any) {
   };
 }
 
+/** A record's metadata for the public: not the MARC it was imported from (it can hold prices and staff notes). */
+export const publicMetadata = (m: any): Record<string, any> => { const { marcSource: _own, ...rest } = m || {}; return rest; };
+
 /**
  * The published records as GET /records lists them to the catalogue page: the fields it carries, newest saved first.
  * The server's catalogue results start from this same list, so their order and fields are the page's.

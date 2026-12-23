@@ -4,7 +4,7 @@
  */
 import { moonFetch } from '../app/utils/moonApi';
 import { parseMarcXml } from './marc/marcRecord';
-import { marcToBibframe, ImportedMarcRecord } from './marc/marcToBibframe';
+import { readImport, type ImportedWithSource } from './marc/marcSource';
 
 export type SruIndex = 'keyword' | 'title' | 'author' | 'isbn' | 'lccn';
 export interface SruTargetInfo { id: string; name: string }
@@ -15,11 +15,11 @@ export async function listSruTargets(): Promise<SruTargetInfo[]> {
 }
 
 /** Reads an SRU searchRetrieve response (MARCXML records) into Moon records. */
-export function readSruResponse(xml: string): ImportedMarcRecord[] {
-  return parseMarcXml(xml).map(marcToBibframe);
+export function readSruResponse(xml: string): ImportedWithSource[] {
+  return parseMarcXml(xml).map(readImport);
 }
 
-export async function searchSru(target: string, index: SruIndex, q: string, start = 1): Promise<{ total: number; records: ImportedMarcRecord[] }> {
+export async function searchSru(target: string, index: SruIndex, q: string, start = 1): Promise<{ total: number; records: ImportedWithSource[] }> {
   const params = new URLSearchParams({ target, index, q, start: String(start) });
   const { ok, data } = await moonFetch<any>(`/sru/search?${params}`);
   if (!ok) throw new Error(data?.error || 'The catalogue could not be searched.');

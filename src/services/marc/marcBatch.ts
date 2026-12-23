@@ -4,6 +4,8 @@
  * The save and the duplicate check are passed in, so this runs (and is tested) without a server.
  */
 import type { ImportedMarcRecord } from './marcToBibframe';
+import type { MarcRecord } from './marcRecord';
+import { marcSourceOf } from './marcSource';
 import { mintUriSet, generateRecordId } from '../uriMintingService';
 
 export interface BatchOptions {
@@ -19,10 +21,12 @@ export interface BatchResult {
   saved: { title: string; id: string; status?: string }[];
   duplicates: { title: string; existing: string }[];
   failed: { title: string; error: string }[];
+  /** Records saved with something Moon could not carry, and what (marcSource.ts). */
+  losses: { title: string; id: string; lost: string[] }[];
 }
 
 /** A MARC record as the record the editor saves: linked Work / Instance / Item under fresh Moon URIs. */
-export function toMoonRecord(imported: ImportedMarcRecord, recordId: string, cataloger: string, fileName: string) {
+export function toMoonRecord(imported: ImportedMarcRecord & { source?: MarcRecord }, recordId: string, cataloger: string, fileName: string) {
   const uriSet = mintUriSet(recordId);
   const work = { ...imported.work, '@id': uriSet.work, 'bf:hasInstance': { '@id': uriSet.instance } };
   const instance = { ...imported.instance, '@id': uriSet.instance, 'bf:instanceOf': { '@id': uriSet.work } };
@@ -40,12 +44,14 @@ export function toMoonRecord(imported: ImportedMarcRecord, recordId: string, cat
       descriptionConventions: 'rda',
       createdAt: new Date().toISOString(),
       catalogerId: cataloger,
+      // The MARC as it arrived, and what Moon could not carry.
+      ...(imported.source ? { marcSource: marcSourceOf(imported.source, fileName) } : {}),
     },
   };
 }
 
-export async function importMarcBatch(records: ImportedMarcRecord[], options: BatchOptions): Promise<BatchResult> {
-  const result: BatchResult = { saved: [], duplicates: [], failed: [] };
+export async function importMarcBatch(records: Array<ImportedMarcRecord & { source?: MarcRecord }>, options: BatchOptions): Promise<BatchResult> {
+  const result: BatchResult = { saved: [], duplicates: [], failed: [], losses: [] };
   const newId = options.newId || generateRecordId;
   for (let i = 0; i < records.length; i++) {
     const imported = records[i];
@@ -58,6 +64,8 @@ export async function importMarcBatch(records: ImportedMarcRecord[], options: Ba
       } else {
         const saved = await options.save(record);
         result.saved.push({ title: imported.title, id: saved.id, status: saved.status });
+        const lost = (record.metadata as any).marcSource?.lost || [];
+        if (lost.length) result.losses.push({ title: imported.title, id: saved.id, lost });
       }
     } catch (err) {
       result.failed.push({ title: imported.title, error: err instanceof Error ? err.message : String(err) });

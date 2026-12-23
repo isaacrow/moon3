@@ -21,6 +21,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import type { MarcSource } from "../../services/marc/marcSource";
 import {
   Save, Upload, 
   BookOpen, Package, Layers, Database, FileText, Code, Braces,
@@ -401,6 +402,10 @@ export default function WolfMoon({
   });
   const [showRecordViewer, setShowRecordViewer] = useState(false);
 
+  // The MARC this record came from, as it arrived (marcSource.ts); kept with the record, for cataloguers only.
+  // Undefined (left out of a save) keeps what the server has; null, after an import from elsewhere, clears it.
+  const [marcSource, setMarcSource] = useState<MarcSource | null | undefined>(() => (initialRecord?.metadata as any)?.marcSource || undefined);
+
   // ===== AUTOSAVE DRAFT =====
   // Unsaved edits are kept in this browser every few seconds, so a refresh or crash doesn't lose them.
   // Item and Expression edits only touch the graph store, so this polls rather than watching state.
@@ -423,7 +428,7 @@ export default function WolfMoon({
             copies: copies.map((c) => copyToNode(c, uriSet.instance)),
             expression: enableExpression ? graphStore.getNode(uriSet.expression) || undefined : undefined,
             adminMetadata: graphStore.getNode(uriSet.admin) || undefined,
-            metadata: { storageId: storageIdRef.current, recordId, uriSet, createdAt: initialRecord?.metadata?.createdAt },
+            metadata: { storageId: storageIdRef.current, recordId, uriSet, marcSource, createdAt: initialRecord?.metadata?.createdAt } as any,
           },
           title: recordTitle,
           savedAt: new Date().toISOString(),
@@ -437,7 +442,7 @@ export default function WolfMoon({
     writeDraft();
     const timer = window.setInterval(writeDraft, 3000);
     return () => { window.clearInterval(timer); writeDraft(); };
-  }, [saveStatus, workData, instanceData, recordTitle, enableExpression, copies]);
+  }, [saveStatus, workData, instanceData, recordTitle, enableExpression, copies, marcSource]);
 
   // On open, offer the unsaved draft: any draft for a new record, or this record's own draft.
   useEffect(() => {
@@ -1190,7 +1195,9 @@ export default function WolfMoon({
     setSaveStatus("saved");
     toast.success("Loaded Real LOC Example", { description: "Complete bibliographic record with proper authority URIs.", duration: 4000 });
   };
-  const handleImport = (importedWorkData: any, importedInstanceData: any, importedItemData?: any) => {
+  const handleImport = (importedWorkData: any, importedInstanceData: any, importedItemData?: any, marcSource?: MarcSource) => {
+    // Another source replaces what the form held, so the MARC of an earlier import no longer belongs to it.
+    setMarcSource(marcSource ?? null);
     setWorkData({ ...importedWorkData, "@id": uriSet.work });
     setInstanceData({ ...importedInstanceData, "@id": uriSet.instance, "bf:instanceOf": { "@id": uriSet.work } });
     if (importedItemData) {
@@ -1320,7 +1327,7 @@ export default function WolfMoon({
           catalogingLanguage: language, descriptionConventions: "rda",
           catalogingInterface: "Wolf Moon",
           resourceType: `Wolf Moon (${template.name})`,
-          templateId: selectedTemplate, recordId, uriSet, license: licence,
+          templateId: selectedTemplate, recordId, uriSet, license: licence, marcSource,
           // The kind of material chosen when the record was started (kept through later saves).
           ...(materialChoice || ((initialRecord?.metadata as any)?.materialType ? {
             materialType: (initialRecord?.metadata as any).materialType,
@@ -2514,7 +2521,7 @@ export default function WolfMoon({
                 <Code className="h-4 w-4" /> {language === "ar" ? "حرّر بمارك 21" : "Edit in MARC 21"}
               </button>
             </div>
-            <React.Suspense fallback={<LazyPanelFallback />}><Marc21Viewer workData={workData} instanceData={instanceData} theme={BM} isLegacy={isLegacy} w3cJsonLd={w3cJsonLd} recordId={recordId} /></React.Suspense>
+            <React.Suspense fallback={<LazyPanelFallback />}><Marc21Viewer workData={workData} instanceData={instanceData} theme={BM} isLegacy={isLegacy} w3cJsonLd={w3cJsonLd} recordId={recordId} marcSource={marcSource} /></React.Suspense>
           </>
         )}
 

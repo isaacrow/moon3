@@ -8,6 +8,7 @@ import type { DataField, MarcField, MarcRecord, Subfield } from './marcRecord';
 import { nodeToEvent, eventsToMarc, type TransmissionEvent } from '../transmission';
 import { autoFill008 } from './marc008Auto';
 import { fromMarcKey } from './marcKey';
+import { MAPPED } from './marcToBibframe';
 import { conditionOf, ITEM_ACTIONS, MARK_KINDS } from '../specialVocab';
 
 const BF = 'http://id.loc.gov/ontologies/bibframe/';
@@ -403,10 +404,29 @@ export function bibframeToMarc(doc: { '@graph': any[] }, options: { recordId?: s
   }
 
   // Fields kept from MARC that Moon has no BIBFRAME for (moonext:marcField), placed among the others by tag.
-  for (const f of keptAll.filter((x) => !PART.test(x.tag))) {
+  // Its $6 is written again below, with the number it gets in this record.
+  const link6 = (f: DataField) => f.subfields.find(([c]) => c === '6')?.[1] || '';
+  const unlinked = (f: DataField): DataField => ({ ...f, subfields: f.subfields.filter(([c]) => c !== '6') });
+  for (const f of keptAll.filter((x) => !MAPPED.test(x.tag)).map(unlinked)) {
     if (fields.some((x) => x.tag === f.tag && 'subfields' in x && JSON.stringify(x.subfields) === JSON.stringify(f.subfields))) continue;
     const at = fields.findIndex((x) => x.tag > f.tag && x.tag !== '880');
     if (at < 0) fields.push(f); else fields.splice(at, 0, f);
+  }
+
+  // Arabic forms kept as MARC (880 of a subject, a note …): each goes out with the field it pairs, when that field is
+  // still what it was; if the record was edited since, the old Arabic form is left out rather than put on other words.
+  const wordsOf = (f: DataField) => f.subfields.filter(([c]) => /[a-z]/.test(c)).map(([, v]) => v).join('').replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase();
+  let last880 = Math.max(linkCount, ...fields.map((x) => ('subfields' in x ? Number(link6(x).match(/^880-(\d+)/)?.[1] || 0) : 0)));
+  for (const alt of keptAll.filter((x) => x.tag === '880')) {
+    const [, tag, n, rest] = link6(alt).match(/^(\d{3})-(\d+)(.*)$/s) || [];
+    if (!tag || n === '00') { fields.push(alt); continue; }
+    const base = keptAll.find((x) => x.tag === tag && link6(x).startsWith(`880-${n}`));
+    // The words of the exported field may be fewer than the kept one's (Moon writes the subfields it maps).
+    const target = base && fields.find((x): x is DataField => x.tag === tag && 'subfields' in x && !link6(x) && !!wordsOf(x) && wordsOf(base).startsWith(wordsOf(x)));
+    if (!target) continue;
+    const number = String(++last880).padStart(2, '0');
+    target.subfields = [['6', `880-${number}`], ...target.subfields];
+    fields.push({ ...alt, subfields: alt.subfields.map(([c, v]) => (c === '6' ? [c, `${tag}-${number}${rest}`] : [c, v]) as Subfield) });
   }
 
   // The 008 filled from what the record says (dates, place, illustrations, contents, index, literary form,
