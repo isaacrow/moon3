@@ -49,9 +49,12 @@ export function bookFactsOf(r: { id: string; title?: string; document?: any }, s
 
 export const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
-/** The address of the book in the catalogue (the page readers use). */
+/** The address of the book in the catalogue (the page readers use; its scripts fill it in). */
 export const catalogueUrl = (id: string, site = SITE) => `${site}/opac.html?work=${encodeURIComponent(id)}`;
-/** The address of the plain page made for crawlers and assistants. */
+/**
+ * The address of the plain page made for crawlers and assistants. It is the one search engines are given (sitemap,
+ * canonical link): it carries the book's own title before any script runs, which the catalogue page does not.
+ */
 export const plainPageUrl = (id: string, site = SITE) => `${site}/resource/?book=${encodeURIComponent(id)}`;
 
 /** A short description for results and link previews. */
@@ -67,7 +70,7 @@ export function bookJsonLd(f: BookFacts, site = SITE): string {
     "@context": "https://schema.org",
     "@type": "Book",
     name: f.title,
-    url: catalogueUrl(f.id, site),
+    url: plainPageUrl(f.id, site),
     ...(f.creator ? { author: { "@type": "Person", name: f.creator } } : {}),
     ...(f.language ? { inLanguage: f.language } : {}),
     ...(f.subjects?.length ? { about: f.subjects.slice(0, 12) } : {}),
@@ -82,7 +85,7 @@ export function bookJsonLd(f: BookFacts, site = SITE): string {
 
 /** One book as a complete page: readable without scripts, with preview tags and schema.org markup. */
 export function bookPageHtml(f: BookFacts, site = SITE): string {
-  const url = catalogueUrl(f.id, site);
+  const url = plainPageUrl(f.id, site);
   const description = descriptionOf(f);
   const title = [f.title, f.creator].filter(Boolean).join(" — ");
   const row = (label: string, value: string | undefined) => (value ? `<dt>${esc(label)}</dt><dd dir="auto">${esc(value)}</dd>` : "");
@@ -126,7 +129,7 @@ ${row("Language · اللغة", f.language)}
 ${row("Subjects · الموضوعات", f.subjects?.join(" · "))}
 </dl>
 ${f.entities?.length ? `<h2>People, places and subjects · الأشخاص والأماكن والموضوعات</h2><p>${f.entities.filter((x) => x.label).map((x) => `<a href="${esc(`${site}/resource/?entity=${encodeURIComponent(`${x.kind}/${x.id}`)}`)}" dir="auto">${esc(x.label)}</a>`).join(" · ")}</p>` : ""}
-<a class="open" href="${esc(url)}">Open in the catalogue · افتح في الفهرس</a>
+<a class="open" href="${esc(catalogueUrl(f.id, site))}">Open in the catalogue · افتح في الفهرس</a>
 <footer>${alternates ? `<p>Linked data: ${alternates}</p>` : ""}<p><a href="${esc(`${site}/resource/`)}">All published records</a> · <a href="${esc(`${site}/llms.txt`)}">About this catalogue (for AI assistants)</a></p></footer>
 </main>
 </body>
@@ -136,11 +139,12 @@ ${f.entities?.length ? `<h2>People, places and subjects · الأشخاص وال
 
 /** Every published book on one line, for assistants and tools: "Title — Author (year): address". */
 export function booksText(allFacts: BookFacts[], site = SITE): string {
-  // Empty records saved with no title ("Untitled") are not worth an assistant's time.
+  // Empty records saved with no title ("Untitled") are not worth an assistant's time; the count says they exist, so it
+  // is the same number the catalogue shows.
   const all = allFacts.filter((f) => !/^untitled$/i.test(f.title.trim()));
   const lines = all
     .slice()
     .sort((a, b) => a.title.localeCompare(b.title))
     .map((f) => `- ${[f.title, f.creator ? `— ${f.creator}` : "", f.year ? `(${f.year})` : ""].filter(Boolean).join(" ")}: ${plainPageUrl(f.id, site)}`);
-  return `# Moon catalogue: all published books (${all.length})\n# Each address opens a plain page with the book's facts. The catalogue itself is ${site}/opac.html\n\n${lines.join("\n")}\n`;
+  return `# Moon catalogue: all published books (${allFacts.length})${all.length < allFacts.length ? `, ${allFacts.length - all.length} without a title not listed` : ""}\n# Each address opens a plain page with the book's facts. The catalogue itself is ${site}/opac.html\n\n${lines.join("\n")}\n`;
 }

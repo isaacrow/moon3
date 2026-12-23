@@ -1324,14 +1324,15 @@ const PUBLIC_PAGES = ['editor.html', 'learn.html', 'api.html', 'marc.html', 'rou
 app.get("/make-server-49c0e13c/resource/sitemap.xml", async (c) => {
   try {
     const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
-    const records = (await recordStore.listPublishedRecords()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    // The same books the catalogue lists (a record saved twice is one book), each by its plain page, which has its own title.
+    const records = [...(await publishedCatalogue.get()).entries.values()].sort((a, b) => String(a.id).localeCompare(String(b.id)));
     const urls = [
       `<url><loc>https://mooon.site/opac.html</loc><changefreq>daily</changefreq></url>`,
       ...PUBLIC_PAGES.map((p) => `<url><loc>https://mooon.site/${p}</loc></url>`),
       ...records.map((r) => {
         const lastmod = r.saved ? new Date(r.saved) : null;
         const when = lastmod && !isNaN(lastmod.getTime()) ? `<lastmod>${lastmod.toISOString().slice(0, 10)}</lastmod>` : '';
-        return `<url><loc>${esc(`https://mooon.site/opac.html?work=${encodeURIComponent(r.id)}`)}</loc>${when}</url>`;
+        return `<url><loc>${esc(plainPageUrl(r.id))}</loc>${when}</url>`;
       }),
     ];
     const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>\n`;
@@ -1848,8 +1849,8 @@ app.post("/make-server-49c0e13c/bibframe-ar/review", async (c) => {
 // Everything counted is already public; the lists of unlinked names stay with the Super Admin.
 app.get("/make-server-49c0e13c/resource/score.json", async (c) => {
   try {
-    const [records, entities, nt, stats] = await Promise.all([
-      recordStore.listPublishedRecords(), recordStore.listAllAuthorities(), loadPublishedNTriples(), recordStore.authorityStats(),
+    const [records, entities, nt, stats, catalogue] = await Promise.all([
+      recordStore.listPublishedRecords(), recordStore.listAllAuthorities(), loadPublishedNTriples(), recordStore.authorityStats(), publishedCatalogue.get(),
     ]);
     const audit = auditNTriples(nt, {
       bfClasses: BF_TERMS.BF_CLASSES, bfObject: BF_TERMS.BF_OBJECT_PROPERTIES, bfData: BF_TERMS.BF_DATATYPE_PROPERTIES,
@@ -1857,7 +1858,8 @@ app.get("/make-server-49c0e13c/resource/score.json", async (c) => {
     }, stats);
     return c.json({
       at: new Date().toISOString(),
-      counts: audit.counts,
+      // `books` is the number the catalogue shows: a record saved twice is one book.
+      counts: { ...audit.counts, books: catalogue.works.length, records: records.length },
       plan: scorecard(records as any[], entities as any[]),
       audit: { measures: audit.measures, unknownTerms: audit.unknownTerms, rangeErrors: audit.rangeErrors },
       // The BIBFRAME Interoperability Group's monograph shapes (bigShapes.tsx): can other systems take Moon's data?
@@ -1874,7 +1876,7 @@ app.get("/make-server-49c0e13c/resource/score.json", async (c) => {
 // Every published book, one line each, for AI assistants and tools: https://mooon.site/resource/books.txt
 app.get("/make-server-49c0e13c/resource/books.txt", async (c) => {
   try {
-    const records = await recordStore.listPublishedRecords();
+    const records = [...(await publishedCatalogue.get()).entries.values()];
     const facts = records.map((r) => bookFactsOf({ id: r.id, title: r.title, document: r.document }));
     return c.body(booksText(facts), 200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600', 'Access-Control-Allow-Origin': '*' });
   } catch (error) {
@@ -1935,6 +1937,17 @@ app.get("/make-server-49c0e13c/resource/:kind/:id", async (c) => {
       if (own) {
         const ext = c.req.param('id').slice(id.length);
         return c.body(null, 301, { Location: `${own}${ext}`, Vary: 'Accept', 'Access-Control-Allow-Origin': '*' });
+      }
+      // An expression or item address a record was given when it was made, but which its description does not (yet)
+      // describe: see the Work it expresses, or the edition it is a copy of.
+      const plain = kind === 'expression' || kind === 'item' ? id.match(/^(.+)-\d+$/)?.[1] : undefined;
+      if (plain) {
+        const target = `${linkedData.BASE_URI}/${kind === 'expression' ? 'work' : 'instance'}/${plain}`;
+        const parent = await recordStore.findPublishedByUri(target);
+        const given = parent ? (await recordStore.getPublishedRecord(parent.id).catch(() => null) as any)?.metadata?.uriSet?.[kind] : null;
+        if (given === uri) {
+          return c.body(null, 303, { Location: `${target}${c.req.param('id').slice(id.length)}`, Vary: 'Accept', 'Access-Control-Allow-Origin': '*' });
+        }
       }
       return c.json({ error: 'No published record has this URI', uri }, 404);
     }

@@ -80,7 +80,7 @@
   fetch('/resource/score.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }).then(function (d) {
     var c = d.counts || {};
     document.getElementById('counts').innerHTML = [
-      [c.works, 'works', 'عملاً'], [c.instances, 'editions', 'طبعة'], [c.items, 'copies', 'نسخة'], [c.entities, 'entities', 'كياناً'], [c.triples, 'triples', 'ثلاثية']
+      [c.books || c.works, 'books', 'كتاباً'], [c.works, 'records', 'تسجيلة'], [c.instances, 'editions', 'طبعة'], [c.items, 'copies', 'نسخة'], [c.entities, 'entities', 'كياناً'], [c.triples, 'triples', 'ثلاثية']
     ].filter(function (x) { return x[0] !== undefined; }).map(function (x) { return '<span>' + Number(x[0]).toLocaleString('en') + ' ' + x[1] + ' · ' + x[2] + '</span>'; }).join('');
     document.querySelector('#plan tbody').innerHTML = (d.plan || []).map(function (m) {
       var share = m.total ? m.value / m.total : 0;

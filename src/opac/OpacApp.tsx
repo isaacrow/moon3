@@ -1404,11 +1404,12 @@ function useRecordHead(work: OpacWorkEntity | undefined) {
     document.title = [work.title, who].filter(Boolean).join(' — ') + ` | ${t('فهرس مون', 'Moon Catalogue')}`;
     if (meta) meta.content = metaDescription(work);
     // opac.html carries one canonical link (the edge may already point it at this book); the record page points
-    // it at itself (never two), and leaving the record points it back at the catalogue.
+    // it at the book's own address (never two), and leaving the record points it back at the catalogue.
     const existing = head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     const canonical = existing || document.createElement('link');
     canonical.rel = 'canonical';
-    canonical.href = pageUrl(work.id);
+    // The plain page is the address search engines are given (seoPages.tsx plainPageUrl): it has the title before any script.
+    canonical.href = `${SITE}/resource/?book=${encodeURIComponent(work.id)}`;
     // The copy the edge put in the page as it was first sent (workers/resource-router/opacHead.js) gives way to this one.
     document.getElementById('schema-org-book')?.remove();
     const data = document.createElement('script');

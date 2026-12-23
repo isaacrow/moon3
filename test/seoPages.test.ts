@@ -43,7 +43,8 @@ test('the page is readable without scripts and says where the book lives', () =>
   const html = bookPageHtml(bookFactsOf(record));
   assert.match(html, /<title>The epic of Gilgamesh — Sandars, N\. K\. \| Moon Catalogue/);
   assert.match(html, /<h1 dir="auto">The epic of Gilgamesh<\/h1>/);
-  assert.match(html, /rel="canonical" href="https:\/\/mooon\.site\/opac\.html\?work=record-1"/);
+  assert.match(html, /rel="canonical" href="https:\/\/mooon\.site\/resource\/\?book=record-1"/);
+  assert.match(html, /class="open" href="https:\/\/mooon\.site\/opac\.html\?work=record-1"/);
   assert.match(html, /property="og:title" content="The epic of Gilgamesh — Sandars, N\. K\."/);
   assert.match(html, /9780140441000/);
   assert.match(html, /work\/w1\.jsonld/);
