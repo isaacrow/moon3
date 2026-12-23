@@ -8,14 +8,14 @@
 //     forms, the call numbers and ISBNs, and the works inside a volume;
 //   - it ignores the differences a reader should not have to type: capitals, Latin accents and the ayn/hamza
 //     marks ("Mutanabbī" = "mutanabbi"), hyphens and punctuation, and the Arabic spelling variants (hamza, ya/alif
-//     maqsura, ta marbuta, tashkeel, tatweel);
+//     maqsura, ta marbuta, tashkeel, tatweel) and Persian keyboards (ک ی);
 //   - the best field decides how high a result ranks, so a title match still beats a note.
 // It is pure (no network, no page) so it can be tested.
 
 /** The search form of a text: lower case, no accents, no Arabic variants, punctuation as single spaces. */
 export function fold(text: unknown): string {
   if (typeof text !== 'string' || !text) return '';
-  return text
+  return arabicLetters(text)
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')                              // Latin accents: ī ā ū é ...
     .replace(/[ʻʼʾʿ‘’'`´]/g, '') // ayn, hamza, apostrophes: ʻAlá = ala
@@ -28,9 +28,14 @@ export function fold(text: unknown): string {
     .replace(/ئ/g, 'ي')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')                             // hyphens, commas, quotes, brackets ...
     .replace(/\s+/g, ' ')
+    .replace(/(^| )عبد (?=ال)/g, '$1عبد')                         // عبد الرحمن = عبدالرحمن
     .trim();
 }
 
+/** Small words a reader types and a title may not have; never the reason a book is not found. ("على" is not here: folded, it is the name علي.) */
+const SMALL_WORDS = new Set(['في', 'من', 'عن', 'الي', 'مع', 'و', 'the', 'a', 'an', 'of', 'in', 'on', 'and', 'by', 'for']);
+
+import { arabicLetters } from './arabicLetters.tsx';
 import { crossKeys, crossScriptMatch } from './crossScript.tsx';
 
 interface PersonLike { name?: string; nameArabic?: string; nameEnglish?: string; otherNames?: string[]; uri?: string; authorityLinks?: string[] }
@@ -160,17 +165,20 @@ export function matchWork(w: SearchableWork, rawQuery: string): Match | null {
   const words = phrase.split(' ');
   if (words.length < 2) return crossMatch(w, rawQuery);
   let total = 0;
+  let counted = 0;
   let strongest: Field | null = null;
   for (const word of words) {
     let wordBest: Field | null = null;
     for (const fl of fields) if (fl.text.includes(word) && (!wordBest || fl.weight > wordBest.weight)) wordBest = fl;
-    if (!wordBest) return crossMatch(w, rawQuery);
+    if (!wordBest) { if (SMALL_WORDS.has(word)) continue; return crossMatch(w, rawQuery); }
+    counted++;
     total += wordBest.weight;
     if (!strongest || wordBest.weight > strongest.weight) strongest = wordBest;
   }
+  if (!strongest) return crossMatch(w, rawQuery);
   // Capped at 79 so a whole phrase in a title or a name still ranks above it.
-  const score = Math.min(79, Math.max(10, Math.round((total / words.length) * 0.9)));
-  return { score, reason: `تطابق كل الكلمات (أقواها في ${strongest!.ar})` };
+  const score = Math.min(79, Math.max(10, Math.round((total / counted) * 0.9)));
+  return { score, reason: `تطابق كل الكلمات (أقواها في ${strongest.ar})` };
 }
 
 /**

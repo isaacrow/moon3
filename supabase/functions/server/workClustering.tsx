@@ -8,6 +8,7 @@
  *                   title word; compare names with the Arabic name engine (ابن خلدون = Ibn Khaldūn's chain);
  *   3. gate       — manuscripts, serials with a generic title ("مجلة", "Bulletin") and travel guides are never
  *                   joined automatically: each copy or issue is its own thing until a person says otherwise;
+ *                   nor are collections known only by their kind ("رسائل", "Selected works"), even by one writer;
  *   4. score      — title, creator, a shared Hub, a BIBFRAME translation link;
  *   5. resolve    — same (≥ 0.9), not sure (0.6–0.9: goes to the review queue), different;
  *   6. publish    — each group carries its evidence and how sure Moon is.
@@ -92,7 +93,17 @@ export function gateOf(w: ClusterWork): string | undefined {
   return undefined;
 }
 
+/**
+ * Titles that say what kind of collection a book is, not which one: "رسائل" and "Selected works" by the same writer
+ * can be two different books, so the title and the name together are not enough. "ديوان" is a poet's whole
+ * poetry, so the same poet's ديوان may be joined, but only when the name is surely the same. Written as titleKey folds
+ * them (رسائل is رسايل).
+ */
+const COLLECTION_TITLE = /^(كتاب )?(رسايل|رساله|مجموع|مجموعه|مجاميع|مختارات|منتخبات|مقالات|محاضرات|قصائد|اشعار|قصص|مسرحيات|بحوث|دراسات|حوارات|خطب|فتاوى|فتاوي|اعمال|مولفات|اثار)( (كامله|مختاره|شعريه|نثريه|ادبيه|قصصيه))*$|^(selected|collected|complete)( (works|poems|poetry|letters|essays|stories|writings|short|plays|and))+$|^(works|poems|letters|essays|short stories|stories|plays|speeches|lectures|anthology)$/u;
+const ONE_PER_WRITER = /^(ديوان|ديوان (شعر|اشعار)|diwan)$/u;
+
 const GATE_TEXT: Record<string, string> = {
+  collection: 'the title only says what kind of collection it is, so a person decides',
   manuscript: 'a manuscript is never joined automatically',
   'generic-serial': 'a serial with a generic title is never joined automatically',
   'travel-guide': 'a travel guide is never joined automatically',
@@ -133,6 +144,7 @@ export function scorePair(a: ClusterWork, b: ClusterWork): PairScore {
       best = Math.max(best, same ? 1 : sameNameScore(x, y));
     }
     if (best >= 0.85) { score += 0.4; evidence.push(`Same creator (${ca[0]})`); }
+    else if (best >= 0.7 && ONE_PER_WRITER.test(ta)) evidence.push(`The names may differ (${ca[0]} / ${cb[0]})`);
     else if (best >= 0.7) { score += 0.25; evidence.push(`Probably the same creator (${ca[0]} / ${cb[0]})`); }
     else if (best === 0 && ca.some((x) => cb.some((y) => ARABIC.test(x) === ARABIC.test(y)))) { score -= 0.5; evidence.push('Different creators'); }
     else evidence.push('Creators written in different scripts');
@@ -143,7 +155,7 @@ export function scorePair(a: ClusterWork, b: ClusterWork): PairScore {
   }
 
   score = Math.max(0, Math.min(1, Math.round(score * 100) / 100));
-  const gate = gateOf(a) || gateOf(b);
+  const gate = gateOf(a) || gateOf(b) || (COLLECTION_TITLE.test(ta) ? 'collection' : undefined);
   let verdict: Verdict = score >= SAME ? 'same' : score >= UNSURE ? 'unsure' : 'different';
   if (gate && verdict === 'same') { verdict = 'unsure'; evidence.push(GATE_TEXT[gate]); }
   return { a: a.id, b: b.id, score, verdict, evidence, ...(gate ? { gate } : {}) };

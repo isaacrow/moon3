@@ -5,7 +5,7 @@
  *   npx tsx scripts/search-benchmark.mts [out.json]      (default: public/search-test.json)
  *
  * The deploy runs it before the build, so mooon.site/search-test.json and the scorecard show today's score.
- * Exits 0 even when questions are missed: the score is a measure, not a gate.
+ * Exits 0 even when questions are missed: the score is a measure; test/searchGate.test.ts is the gate.
  */
 import fs from 'node:fs';
 import { wolfMoonOpacService as opac } from '../src/services/wolfMoonOpacService';
@@ -31,7 +31,7 @@ const search = (q: string) => opac.searchWorks(q, 'all', 'all', 'all', 'all', 'r
 const result = runBenchmark(questions, search, books);
 
 // The server's search of the published catalogue (searchDocs.tsx), on the same records and names, in-process:
-// the code the server runs, asked the same 200 questions. A book counts by any of its titles.
+// the code the server runs, asked the same questions. A book counts by any of its titles.
 try {
   const records: any[] = [];
   for (let offset = 0; offset < 100000; offset += 200) {
