@@ -1325,7 +1325,7 @@ app.get("/make-server-49c0e13c/resource/sitemap.xml", async (c) => {
   try {
     const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
     // The same books the catalogue lists (a record saved twice is one book), each by its plain page, which has its own title.
-    const records = [...(await publishedCatalogue.get()).entries.values()].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    const records = (await catalogueBooks()).sort((a, b) => String(a.id).localeCompare(String(b.id)));
     const urls = [
       `<url><loc>https://mooon.site/opac.html</loc><changefreq>daily</changefreq></url>`,
       ...PUBLIC_PAGES.map((p) => `<url><loc>https://mooon.site/${p}</loc></url>`),
@@ -1876,7 +1876,7 @@ app.get("/make-server-49c0e13c/resource/score.json", async (c) => {
 // Every published book, one line each, for AI assistants and tools: https://mooon.site/resource/books.txt
 app.get("/make-server-49c0e13c/resource/books.txt", async (c) => {
   try {
-    const records = [...(await publishedCatalogue.get()).entries.values()];
+    const records = await catalogueBooks();
     const facts = records.map((r) => bookFactsOf({ id: r.id, title: r.title, document: r.document }));
     return c.body(booksText(facts), 200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600', 'Access-Control-Allow-Origin': '*' });
   } catch (error) {
@@ -2711,6 +2711,11 @@ const publishedCatalogue = freshCache(async () => {
   catalogueTimings.works = Math.round(performance.now() - t0);
   return { works, entries: new Map<string, any>(list.map((e) => [e.id, e])) };
 });
+/** The records behind the books the catalogue shows, each book once (sameRecord.tsx): the one list every public count uses. */
+async function catalogueBooks(): Promise<any[]> {
+  const { works, entries } = await publishedCatalogue.get();
+  return works.map((w) => entries.get(w.id)).filter(Boolean);
+}
 const workDecisions = freshCache(async () => parseDecisions(await kv.get(DECISIONS_KEY).catch(() => null)));
 
 /** The language code of a record's Work (…/languages/ara → ara), for the published search's language filter. */
