@@ -4,6 +4,7 @@ Newest first. Each line names the pull request that made the change.
 
 ## December 2026
 
+- The manuscript reader joins Moon: its code is in `manuscript-reader/`, it opens under Manuscripts, and it wears Moon's logo and sign-in opening. It runs on its owner's PC, and one folder takes it to another.
 - Search: Persian letters match Arabic ones (کتاب = كتاب), small words no longer hide a book, and a search test of 250 questions blocks a change that makes search worse. Titles that only name a kind of collection (رسائل, Selected works) are never joined without a person. (#236)
 - Public pages: search engines are given each book's own page and title; the catalogue, the sitemap, the book list and the scorecard give one book count; every address a record was given answers; the privacy page covers reader accounts; fonts come from Moon, not Google. (#237, #238)
 - MARC import keeps the original record, names what it could not carry, and brings every Arabic form (880) back on export. (#239)

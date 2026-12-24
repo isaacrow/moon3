@@ -6,11 +6,13 @@
  * The open manuscript and the search are kept in the address (?id=…&q=…), so a refresh or a link opens the same view.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ScrollText, Search, ShieldAlert, ExternalLink, Download, X, ChevronLeft, ChevronRight, Loader2, FileCode2, List, BarChart3, Sparkles } from 'lucide-react';
+import { ScrollText, Search, ShieldAlert, ExternalLink, Download, X, ChevronLeft, ChevronRight, Loader2, FileCode2, List, BarChart3, Sparkles, BookOpenText } from 'lucide-react';
 import { moonFetch } from '../utils/moonApi';
 import { useAuth } from '../contexts/AuthContext';
 import { buildMarcRecord, toIso2709, toMrk } from '../utils/manuscriptMarc.js';
 import { glass, input, btn, dark, light } from './CirculationDesk';
+import { READER_URL } from '../utils/manuscriptReader';
+import { ManuscriptReader } from './ManuscriptReader';
 
 const ALQAMAR_URL = 'https://alqamar-manuscripts.onrender.com';
 
@@ -59,7 +61,7 @@ export function ManuscriptsPage({ isAr }: { isAr: boolean }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [denied, setDenied] = useState(false);
-  const [suiteTab, setSuiteTab] = useState<'alqamar' | 'insights' | 'quick'>(() => (state.id || state.q ? 'quick' : 'alqamar'));
+  const [suiteTab, setSuiteTab] = useState<'alqamar' | 'insights' | 'quick' | 'reader'>(() => (state.id || state.q ? 'quick' : new URLSearchParams(window.location.search).get('tab') === 'reader' ? 'reader' : 'alqamar'));
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const n = useCallback((v: number) => v.toLocaleString(isAr ? 'ar-EG' : 'en-GB'), [isAr]);
 
@@ -131,9 +133,9 @@ export function ManuscriptsPage({ isAr }: { isAr: boolean }) {
     </label>
   );
 
-  const activeExternalUrl = suiteTab === 'insights' ? `${ALQAMAR_URL}/insights` : ALQAMAR_URL;
+  const activeExternalUrl = suiteTab === 'reader' ? READER_URL : suiteTab === 'insights' ? `${ALQAMAR_URL}/insights` : ALQAMAR_URL;
 
-  const switchTab = (next: 'alqamar' | 'insights' | 'quick') => {
+  const switchTab = (next: 'alqamar' | 'insights' | 'quick' | 'reader') => {
     if (next !== suiteTab) {
       if (next !== 'quick') setIframeLoaded(false);
       setSuiteTab(next);
@@ -169,6 +171,14 @@ export function ManuscriptsPage({ isAr }: { isAr: boolean }) {
             </button>
             <button
               type="button"
+              onClick={() => switchTab('reader')}
+              className={`${suiteTab === 'reader' ? dark : light} px-3 py-1.5 text-xs`}
+            >
+              <BookOpenText className="h-3.5 w-3.5" />
+              {isAr ? 'قارئ المخطوطات' : 'Manuscript reader'}
+            </button>
+            <button
+              type="button"
               onClick={() => switchTab('quick')}
               className={`${light} px-3 py-1.5 text-xs`}
             >
@@ -187,7 +197,7 @@ export function ManuscriptsPage({ isAr }: { isAr: boolean }) {
           </div>
         </header>
 
-        <div className="relative w-full h-[calc(100vh-145px)] min-h-[680px] rounded-2xl overflow-hidden border border-white/60 shadow-xl bg-slate-950/5">
+        {suiteTab === 'reader' ? <ManuscriptReader isAr={isAr} /> : <div className="relative w-full h-[calc(100vh-145px)] min-h-[680px] rounded-2xl overflow-hidden border border-white/60 shadow-xl bg-slate-950/5">
           {!iframeLoaded && (
             <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 p-6 text-center bg-white/85 backdrop-blur-md">
               <Loader2 className="h-8 w-8 animate-spin text-slate-800" />
@@ -213,7 +223,7 @@ export function ManuscriptsPage({ isAr }: { isAr: boolean }) {
             allow="fullscreen; clipboard-write"
             onLoad={() => setIframeLoaded(true)}
           />
-        </div>
+        </div>}
       </main>
     );
   }
