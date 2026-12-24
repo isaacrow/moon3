@@ -1,0 +1,21 @@
+# The collection and what was learned from it stay on the reader's computer
+data/
+models/
+pics/
+library/
+cache/
+runs/
+tmp/
+voices/
+venv/
+python/
+ollama/
+backups/
+__pycache__/
+*.pt
+*.onnx
+*.exe
+
+# Cut from the collection
+app/art/
+app/paper/
