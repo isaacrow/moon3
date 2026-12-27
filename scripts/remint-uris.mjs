@@ -105,7 +105,7 @@ const report = [
   `- ${mode === 'apply' ? 'Re-minted' : 'Would re-mint'}: **${done}** (each saved as a new published version, note "uri re-mint")`,
   ...todo.map(({ r, work, changed }) => `  - \`${r.id}\` ${r.title ? `"${r.title}"` : ''} → ${work || '(no Work node)'} (${changed} ids)`),
   `- Skipped: **${skipped.length}**`,
-  ...skipped.map((s) => `  - \`${s.id}\` "${s.title}": ${s.reason}`),
+  ...skipped.map((s) => `  - \`${s.id}\`: ${s.reason}`),
   ...(mode === 'apply' ? [`- New Work URIs that resolve: **${resolved.filter((x) => x.ok).length} of ${resolved.length}**`,
     ...resolved.filter((x) => !x.ok).map((x) => `  - does not resolve: ${x.work}`)] : []),
   mode === 'dry-run' ? '\nNothing was kept: the changes ran inside a block that was rolled back.' : '',
