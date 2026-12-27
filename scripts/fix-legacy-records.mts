@@ -75,6 +75,7 @@ for (const r of rows) {
     report.placeholdersRemoved && `${report.placeholdersRemoved} dead placeholder links removed`,
     report.droppedDuplicates && `${report.droppedDuplicates} unread old copies dropped`,
     report.instanceLinked && 'Instance linked to its Work',
+    report.madeUpRemoved && `${report.madeUpRemoved} made-up addresses removed`,
     title !== r.title && `title "${r.title}" → "${title}"`,
   ].filter(Boolean).join(', ');
   todo.push({ r, title, document, summary: parts });

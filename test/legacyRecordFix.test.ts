@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import jsonld from 'jsonld';
 import { fixLegacyDocument, titleOf } from '../src/services/legacyRecordFix';
+import { isMadeUp } from '../supabase/functions/server/outsideLinks.tsx';
 
 const CONTEXT = {
   bf: 'http://id.loc.gov/ontologies/bibframe/',
@@ -54,7 +55,9 @@ test('records that were already read correctly lose nothing', async () => {
     const after = await triples(fixLegacyDocument(fixture(id).document).document);
     // A link that was stored as text and is now a real link is the same statement.
     const asLink = (t: string) => t.replace(/ "(https?:\/\/[^"]+)" \.$/, ' <$1> .');
-    const lost = [...before].filter((t) => !after.has(t) && !after.has(asLink(t)));
+    // Statements about a made-up LC address go with the address; what they say is kept (outsideLinks.test.ts).
+    const madeUp = (t: string) => (t.match(/https?:\/\/[^>"\s]+/g) || []).some(isMadeUp);
+    const lost = [...before].filter((t) => !after.has(t) && !after.has(asLink(t)) && !madeUp(t));
     assert.deepEqual(lost, [], `${id} lost triples`);
     assert.ok(after.size >= before.size);
   }

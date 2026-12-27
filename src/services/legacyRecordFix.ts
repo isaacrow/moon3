@@ -13,6 +13,9 @@
  *    a placeholder with nothing to point to is removed, since it leads nowhere.
  * 4. The Instance points to the record's own Work (bf:instanceOf), instead of a placeholder or nothing.
  *
+ * 5. Addresses made up to look like LC's or VIAF's (outsideLinks.tsx) go: the record's own edition and copy take
+ *    their Moon address, anything else keeps its words without an address, so the linking job can link it.
+ *
  * Nothing is invented: every value in the result was in the record. The input is not changed, and running
  * it twice gives the same result.
  */
@@ -20,6 +23,7 @@ import {
   BF_OBJECT_PROPERTIES, BF_DATATYPE_PROPERTIES, BFLC_OBJECT_PROPERTIES, BFLC_DATATYPE_PROPERTIES, BF_SUPERCLASSES,
   BF_PROPERTY_DOMAINS,
 } from './bibframeTerms.generated';
+import { isMadeUp } from '../../supabase/functions/server/outsideLinks.tsx';
 
 const PLACEHOLDER = /^https?:\/\/(moon\.local|example\.(org|com))\//;
 const RENAMES: Record<string, string> = { topical: 'bf:subject', geographicAreaCode: 'bf:geographicCoverage', label: 'rdfs:label' };
@@ -41,6 +45,7 @@ export interface FixReport {
   placeholdersRelinked: number;
   placeholdersRemoved: number;
   instanceLinked: boolean;
+  madeUpRemoved: number;
 }
 
 const list = (v: any): any[] => (Array.isArray(v) ? v : v == null ? [] : [v]);
@@ -74,7 +79,7 @@ function termFor(key: string, node: any): string | null {
 export function fixLegacyDocument(document: any): { document: any; report: FixReport; changed: boolean } {
   const doc = structuredClone(document || {});
   const graph: any[] = Array.isArray(doc['@graph']) ? doc['@graph'] : [];
-  const report: FixReport = { renamed: 0, droppedDuplicates: 0, linksMade: 0, placeholdersRelinked: 0, placeholdersRemoved: 0, instanceLinked: false };
+  const report: FixReport = { renamed: 0, droppedDuplicates: 0, linksMade: 0, placeholdersRelinked: 0, placeholdersRemoved: 0, instanceLinked: false, madeUpRemoved: 0 };
 
   // 1–2. Names and plain-text links, on every node and every node nested in it.
   const fixNode = (n: any) => {
@@ -144,8 +149,39 @@ export function fixLegacyDocument(document: any): { document: any; report: FixRe
     }
   }
 
+  // 5. Made-up addresses.
+  const ownId = String(work?.['@id'] || instance?.['@id'] || '').split('/').pop();
+  const dropMadeUp = (n: any) => {
+    for (const k of Object.keys(n)) {
+      if (k.startsWith('@') || n[k] === null) continue;
+      const out: any[] = [];
+      let touched = false;
+      for (const v of list(n[k])) {
+        const id = typeof v === 'string' ? v : v && typeof v === 'object' ? v['@id'] : undefined;
+        if (!isMadeUp(id)) { out.push(v); if (v && typeof v === 'object' && !('@value' in v)) dropMadeUp(v); continue; }
+        touched = true;
+        report.madeUpRemoved++;
+        const { '@id': _madeUp, ...said } = typeof v === 'object' ? v : ({} as any);
+        if (k === 'bf:hasInstance' && instance) {
+          // The record's own edition; what the link called it is kept as one of its names.
+          if (!out.some((x) => x?.['@id'] === instance['@id'])) out.push({ '@id': instance['@id'] });
+          const names = list(instance['rdfs:label']);
+          for (const l of list(said['rdfs:label'])) if (!names.some((x) => JSON.stringify(x) === JSON.stringify(l))) names.push(l);
+          if (names.length) instance['rdfs:label'] = names.length === 1 ? names[0] : names;
+        } else if (Object.keys(said).length) {
+          dropMadeUp(said);
+          out.push(k === 'bf:hasItem' && ownId ? { '@id': `https://mooon.site/resource/item/${ownId}`, ...said } : said);
+        }
+      }
+      if (!touched) continue;
+      if (out.length) n[k] = Array.isArray(n[k]) ? out : out.length === 1 ? out[0] : out;
+      else delete n[k];
+    }
+  };
+  graph.forEach((n) => { if (n && typeof n === 'object') dropMadeUp(n); });
+
   const changed = report.renamed + report.droppedDuplicates + report.linksMade + report.placeholdersRelinked
-    + report.placeholdersRemoved > 0 || report.instanceLinked;
+    + report.placeholdersRemoved + report.madeUpRemoved > 0 || report.instanceLinked;
   return { document: doc, report, changed };
 }
 

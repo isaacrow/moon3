@@ -949,6 +949,9 @@ async function bookPage(c: any, id: string) {
     const record = /^[A-Za-z0-9._:-]{1,120}$/.test(id) ? await recordStore.getPublishedRecord(id).catch(() => null) : null;
     if (!record) return c.html('<!doctype html><meta charset="utf-8"><title>Not found</title><p>No published book has this address. <a href="/resource/">All published records</a></p>', 404);
     const facts = { ...bookFactsOf({ id: record.id, title: record.title, document: record.document }), entities: moonEntitiesOf(record.document) };
+    // The author's links to LC, VIAF and Wikidata live on Moon's entity; the page works without them.
+    const author = facts.creatorUri ? await recordStore.getAuthority(decodeURIComponent(facts.creatorUri.split('/').pop() || '')).catch(() => null) : null;
+    if (author?.sameAs?.length) facts.creatorSameAs = [...new Set([...(facts.creatorSameAs || []), ...author.sameAs])];
     return c.html(bookPageHtml(facts), 200, { 'Cache-Control': 'public, max-age=300', 'Access-Control-Allow-Origin': '*' });
   } catch (error) {
     console.error('Book page error:', error);

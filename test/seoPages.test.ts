@@ -66,8 +66,21 @@ test('JSON-LD is a schema.org Book', () => {
   assert.equal(data.name, 'The epic of Gilgamesh');
   assert.equal(data.author.name, 'Sandars, N. K.');
   assert.equal(data.isbn, '9780140441000');
-  assert.equal(data.inLanguage, 'eng');
+  assert.equal(data.inLanguage, 'en', 'the web\'s language tag, not MARC\'s');
   assert.deepEqual(data.sameAs, ['https://mooon.site/resource/work/w1']);
+});
+
+test('the author carries its own addresses, and "not stated" is not a publisher', () => {
+  const d = { '@graph': [
+    { '@id': 'https://mooon.site/resource/work/q', '@type': 'bf:Work', 'bf:language': { '@id': 'http://id.loc.gov/vocabulary/languages/ara' },
+      'bf:contribution': { 'bf:agent': { '@id': 'https://mooon.site/resource/agent/mahfuz-1', '@type': 'bf:Person', 'rdfs:label': 'نجيب محفوظ', 'owl:sameAs': [{ '@id': 'http://www.wikidata.org/entity/Q7176' }] } } },
+    { '@id': 'https://mooon.site/resource/instance/q', '@type': 'bf:Instance', 'bf:provisionActivity': { 'bf:agent': { 'rdfs:label': 'خطاط غير مصرح (خط النستعليق)' } } },
+  ] };
+  const f = bookFactsOf({ id: 'q', title: 'كتاب', document: d });
+  const data = JSON.parse(bookJsonLd(f));
+  assert.deepEqual(data.author, { '@type': 'Person', name: 'نجيب محفوظ', '@id': 'https://mooon.site/resource/agent/mahfuz-1', sameAs: ['http://www.wikidata.org/entity/Q7176'] });
+  assert.equal(data.publisher, undefined);
+  assert.match(bookPageHtml(f), /<html lang="ar">/);
 });
 
 test('description is short and says what the book is', () => {
