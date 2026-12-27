@@ -7,6 +7,7 @@
 import type { DataField, MarcRecord } from './marcRecord';
 import { isControl } from './marcRecord';
 import { toMarcKey } from './marcKey';
+import { rolesOf } from './relators';
 
 const VOCAB = 'http://id.loc.gov/vocabulary';
 const data = (r: MarcRecord, tag: string) => r.fields.filter((f): f is DataField => f.tag === tag && !isControl(f));
@@ -71,7 +72,7 @@ function hubOf(titleField: DataField, titleCode: 'a' | 't', nameField?: DataFiel
 }
 
 /** Tags Moon reads into BIBFRAME (and 880, read with the field it pairs); every other data field is kept. */
-export const MAPPED = /^(010|020|022|024|035|040|043|050|082|1(00|10|11|30)|24[05]|246|250|26[04]|300|33[678]|490|50[0-6]|52[01]|540|546|58[68]|6(00|10|11|30|48|50|51|53|55)|7(00|10|11|30)|8(00|10|11|30)|856|880)$/;
+export const MAPPED = /^(010|020|022|024|035|040|043|050|082|1(00|10|11|30)|24[05]|246|250|26[04]|300|33[678]|490|50[02456]|52[01]|540|546|58[68]|6(00|10|11|30|48|50|51|53|55)|7(00|10|11|30)|8(00|10|11|30)|856|880)$/;
 
 /** Fields whose Arabic form (their 880) is read into BIBFRAME beside the romanized one. Any other 880 is kept as MARC. */
 export const READS_880 = /^(245|246|250|260|264|490|[17](00|10|11))$/;
@@ -85,6 +86,16 @@ export const ARABIC_SCRIPT = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿]/;
 
 /** Mapped, but with subfields BIBFRAME does not hold here; kept as well (see above). */
 export const PARTLY_MAPPED = /^(020|082|250|260|502|505|856)$/;
+/** Mapped whole in most records; kept as well when this one says more: a cancelled LCCN (010 $z), a traced series or
+ *  several titles in one 490, the source or kind of a summary (520 $c, first indicator). */
+function saysMore(f: DataField): boolean {
+  const has = (known: RegExp) => f.subfields.some(([c]) => !known.test(c));
+  const twice = (c: string) => subs(f, c).length > 1;
+  if (f.tag === '010') return has(/^[a68]$/);
+  if (f.tag === '490') return f.ind1 === '1' || has(/^[av68]$/) || twice('a') || twice('v');
+  if (f.tag === '520') return /\d/.test(f.ind1) || has(/^[a68]$/) || twice('a');
+  return false;
+}
 
 export interface ImportedMarcRecord { work: any; instance: any; item: any; title: string }
 
@@ -161,12 +172,12 @@ export function marcToBibframe(r: MarcRecord): ImportedMarcRecord {
     if (link(f)) agent['@id'] = link(f);
     // The name's own MARC (its parts in their subfields), as LC keeps it; roles ($e $4) are rebuilt from bf:role.
     agent['bflc:marcKey'] = toMarcKey(f, /^[01468e]$/);
-    const roles = [...subs(f, '4').filter((c) => /^[a-z]{3}$/.test(c)), ...(subs(f, '4').length ? [] : subs(f, 'e').map(clean))];
+    // A role is a node (BIBFRAME 3.0.1): the LC relator with its word, or a labelled bf:Role for a word alone.
+    const roles = rolesOf(f);
     contributions.push({
       '@type': f.tag.startsWith('1') ? ['bf:Contribution', 'bf:PrimaryContribution'] : 'bf:Contribution',
       'bf:agent': agent,
-      // A role is a node (BIBFRAME 3.0.1): the LC relator for a code, a labelled bf:Role for a term.
-      ...(roles.length ? { 'bf:role': roles.map((r) => (/^[a-z]{3}$/.test(r) ? { '@id': `${VOCAB}/relators/${r}`, '@type': 'bf:Role', 'rdfs:label': r } : { '@type': 'bf:Role', 'rdfs:label': r })) } : {}),
+      ...(roles.length ? { 'bf:role': roles } : {}),
     });
   }
   if (contributions.length) work['bf:contribution'] = contributions;
@@ -369,7 +380,7 @@ export function marcToBibframe(r: MarcRecord): ImportedMarcRecord {
   // are kept as they are, so they go back out on export instead of being lost.
   // Fields Moon maps only in part (020 $q $c, 082 prime marks, 250 $b, 260 as it was, 502 $b-$d, 505 $t $r, 856 $d $f $z …) are kept too: on export the kept
   // field is used while it still says what the record says (see bibframeToMarc), else Moon's own is.
-  const kept = r.fields.filter((f): f is DataField => !isControl(f) && (!MAPPED.test(f.tag) || PARTLY_MAPPED.test(f.tag))).map((f) => toMarcKey(f, /^$/));
+  const kept = r.fields.filter((f): f is DataField => !isControl(f) && (!MAPPED.test(f.tag) || PARTLY_MAPPED.test(f.tag) || saysMore(f))).map((f) => toMarcKey(f, /^$/));
   // Whether export writes this Arabic form again from what was read: each subfield is either read, or says the same
   // as the romanized field ($c "1417 [1996]"). A date given in other words or digits, or another $i, is not.
   const writtenAgain = (alt: DataField, base: DataField) => {
@@ -378,7 +389,7 @@ export function marcToBibframe(r: MarcRecord): ImportedMarcRecord {
     const every = alt.subfields.filter(([c]) => /[a-df-z]/.test(c)).every(([c, v]) => {
       const i = (seen[c] = (seen[c] ?? -1) + 1);
       const same = subs(base, c)[i];
-      if (reads880Code(base.tag, c) && (i === 0 || /^(26[04]|490)$/.test(base.tag)) && same !== undefined) {
+      if (reads880Code(base.tag, c) && (i === 0 || /^26[04]$/.test(base.tag)) && same !== undefined) {
         // By its letters: an Arabic comma alone is not Arabic script.
         if (ARABIC_SCRIPT.test(lettersOf(v)) && !ARABIC_SCRIPT.test(same)) { arabic = true; return true; }
       }

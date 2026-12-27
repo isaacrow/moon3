@@ -30,7 +30,7 @@ export function marcReport(r: MarcRecord): MarcReport {
   let lost: string[];
   try {
     lost = roundTrip(r).issues.map((i) => {
-      const where = `${i.tag}${i.code ? ` $${i.code}` : ''}`;
+      const where = `${i.tag}${i.code === 'ind1' ? ' first indicator' : i.code ? ` $${i.code}` : ''}`;
       return i.kind === 'changed' ? `${where}: ${i.before} → ${i.after}` : `${where}${i.before ? `: ${i.before}` : ''}`;
     });
   } catch {

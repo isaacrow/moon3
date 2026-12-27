@@ -5,13 +5,8 @@
   "source": "lx2.loc.gov SRU, fetched by scripts/round-trip-set.mts",
   "records": 47
  },
- "clean": 46,
- "counts": [
-  [
-   "lost 260",
-   1
-  ]
- ],
+ "clean": 47,
+ "counts": [],
  "records": [
   {
    "id": "6080700",
@@ -106,7 +101,7 @@
     "010 \\\\ $a50014293",
     "035 \\\\ $a9768541",
     "035 \\\\ $a(OCoLC)397257",
-    "041 0\\ $aeng$aara",
+    "041 1\\ $aeng$aara",
     "042 \\\\ $apremarc",
     "050 \\4 $aD16.7$b.I24",
     "082 \\\\ $a901",
@@ -170,7 +165,7 @@
     "008 261125s1967    njua   ||b   |0|1|0|eng d",
     "010 \\\\ $a74186373",
     "035 \\\\ $a4102553",
-    "041 0\\ $aeng$aara",
+    "041 1\\ $aeng$aara",
     "050 \\4 $aD16.7$b.I233 1967",
     "082 00 $a901",
     "100 0\\ $aIbn Khaldūn,$d1332-1406.",
@@ -254,7 +249,7 @@
     "250 \\\\ $6880-03$aal-Ṭabʻah 1.",
     "880 \\\\ $6250-03/(3/r$aالطبعة 1",
     "260 \\\\ $6880-04$aal-Dār al-Bayḍāʼ :$bKhizānat Ibn Khaldūn, Bayt al-Funūn wa-al-ʻUlūm wa-al-Ādāb,$c2005.",
-    "880 \\1 $6260-04/(3/r$aالدار البيضاء$bخزانة ابن خلدون، بيت الفنون والعلوم والآداب$c2005",
+    "880 \\\\ $6260-04/(3/r$aالدار البيضاء$bخزانة ابن خلدون، بيت الفنون والعلوم والآداب$c2005",
     "300 \\\\ $a3 v. :$bill., col. map$c24 cm.",
     "336 \\\\ $atext$btxt$2rdacontent$0http://id.loc.gov/vocabulary/contentTypes/txt",
     "337 \\\\ $aunmediated$bn$2rdamedia$0http://id.loc.gov/vocabulary/mediaTypes/n",
@@ -478,7 +473,7 @@
     "050 \\4 $aPN6307.A7$bS52",
     "100 1\\ $aSharīf al-Raḍī, Muḥammad ibn al-Ḥusayn,$d969 or 970-1016$esupposed author",
     "700 0\\ $aʻAlī ibn Abī Ṭālib,$cCaliph,$dapproximately 600-661.",
-    "700 0\\ $aMuḥammad ʻAbduh,$d1849-1905,$eed.",
+    "700 0\\ $aMuḥammad ʻAbduh,$d1849-1905,$eed",
     "245 10 $aNahj al-balāghah",
     "260 \\\\ $c[196- ]",
     "300 \\\\ $av. <2-3>$c24 cm.",
@@ -1207,7 +1202,7 @@
     "336 \\\\ $atext$btxt$2rdacontent$0http://id.loc.gov/vocabulary/contentTypes/txt",
     "337 \\\\ $aunmediated$bn$2rdamedia$0http://id.loc.gov/vocabulary/mediaTypes/n",
     "338 \\\\ $avolume$bnc$2rdacarrier$0http://id.loc.gov/vocabulary/carriers/nc",
-    "490 0\\ $aMin al-turāth al-ʻArabī",
+    "490 1\\ $aMin al-turāth al-ʻArabī",
     "830 \\0 $aSilsilah min al-turāth al-ʻArabī.",
     "240 10 $aPoems",
     "758 \\\\ $4http://id.loc.gov/ontologies/bibframe/instanceOf$aSharḥ Dīwān al-Mutanabbī$1https://mooon.site/resource/work/rt",
@@ -1270,12 +1265,7 @@
   {
    "id": "8010004",
    "title": "Dīwan",
-   "issues": [
-    {
-     "tag": "260",
-     "kind": "lost"
-    }
-   ],
+   "issues": [],
    "before": [
     "001 8010004",
     "005 20250608021424.7",
@@ -1305,7 +1295,7 @@
    ],
    "after": [
     "001 rt",
-    "008 261125s1861    iq     ||    |0|0|||ara d",
+    "008 261125q18611861iq     ||    |0|0|||ara d",
     "010 \\\\ $ane 67001621",
     "035 \\\\ $a8010004",
     "035 \\\\ $a(OCoLC)18484128",
@@ -1314,7 +1304,7 @@
     "100 1\\ $aMutanabbī, Abū al-Ṭayyib Aḥmad ibn al-Ḥusayn,$d915 or 916-965.",
     "700 1\\ $aDieterici, Friedrich Heinrich,$d1821-1903.",
     "245 10 $aDīwan$cwa fī athnāʼ matnih sharḥ al-Waḥidī wa-arba ʻat fahāris taʼlīf Friedrich Dieterici",
-    "264 \\1 $aBerlin$a[Bagdad$bMaktabat-al-Muthanná$c1861",
+    "260 \\\\ $aBerlin,$c1861$a[Bagdad,$bMaktabat-al-Muthanná,$c1964?]",
     "300 \\\\ $a860, xiii p.",
     "336 \\\\ $atext$btxt$2rdacontent$0http://id.loc.gov/vocabulary/contentTypes/txt",
     "337 \\\\ $aunmediated$bn$2rdamedia$0http://id.loc.gov/vocabulary/mediaTypes/n",
@@ -2608,7 +2598,7 @@
     "050 \\4 $aZ6621.S283$bA73",
     "082 00 $a016.091",
     "110 2\\ $aSayeedia Library.",
-    "700 1\\ $aGhouse, Mohammad,$eed.",
+    "700 1\\ $aGhouse, Mohammad,$eed",
     "245 12 $aA catalogue of Arabic manuscripts$cEditor: Mohammad Ghouse",
     "260 \\\\ $aHyderabad, A.P.,$bSayeedia Library Association,$c1968-",
     "300 \\\\ $av.$c25 cm.",

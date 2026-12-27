@@ -698,6 +698,10 @@ function buildAdminNode(data: any, recordAdmin: any, uriSet: any): W3CJsonLdNode
 const STRUCTURAL_LINKS = new Set(["hasInstance", "instanceOf", "hasItem", "itemOf", "hasExpression", "expressionOf", "adminMetadata", "adminMetadataFor"]);
 const RECORD_ENTITIES = new Set(["Work", "Instance", "Item", "AdminMetadata"]);
 
+/** A Hub given with its own title or access point, not a bare link between the record's entities. */
+const isDescribedHub = (v: any) => !!v && typeof v === "object" && ([] as string[]).concat(v["@type"] || []).some(t => /(^|[:/])Hub$/.test(t))
+  && !!(v["bf:title"] || v["bflc:aap"] || v["rdfs:label"]);
+
 interface MisplacedProperty { domain: string; key: string; value: any[]; fromId: string }
 
 function preserveCustomProperties(data: any, targetNode: any, ignoredKeys: string[], nodeClass?: string, misplaced?: MisplacedProperty[]) {
@@ -712,9 +716,11 @@ function preserveCustomProperties(data: any, targetNode: any, ignoredKeys: strin
     const resolved = resolvePropertyUri(key, BIBFRAME_JSONLD_CONTEXT);
     const propKey = resolved.tag;
     const local = propKey.startsWith("bf:") ? propKey.slice(3) : "";
-    if (STRUCTURAL_LINKS.has(local)) continue;
+    // The Hub a Work expresses (MARC 130/240, the uniform title) is not one of the record's own entities: it stays.
+    const hubs = local === "expressionOf" && nodeClass === "Work" ? asList(value).filter(isDescribedHub) : [];
+    if (STRUCTURAL_LINKS.has(local) && !hubs.length) continue;
 
-    let formatted = Array.isArray(value) ? value.map(v => formatCustomValue(v)) : [formatCustomValue(value)];
+    let formatted = (hubs.length ? hubs : Array.isArray(value) ? value : [value]).map(v => formatCustomValue(v));
     // Datatype properties (bf:temporalCoverage, bf:dimensions...) take text, not a node: keep the node's label.
     if (BF_DATATYPE_PROPERTIES.has(local)) {
       formatted = formatted
@@ -817,8 +823,14 @@ function extractContributions(data: any, workUri: string): any[] {
 
   // Primary = the one(s) explicitly marked; when none is, the first author/creator (or first without a role).
   const marked = (x: any) => [].concat(x["@type"] || []).some((t: string) => /PrimaryContribution$/.test(t));
-  const roleOf = (x: any) => { const r = x["bf:role"] || x["role"]; return (Array.isArray(r) ? r[0] : r)?.["@id"] || ""; };
-  const fallbackPrimary = arr.some(marked) ? -1 : arr.findIndex(x => !roleOf(x) || /\/relators\/(aut|cre)$/.test(roleOf(x)));
+  // An editor or a former owner is not the author for want of one, nor is a name MARC gave as an added entry (7XX).
+  const mayBePrimary = (x: any) => {
+    const agent = [].concat(x["bf:agent"] ?? x["agent"] ?? [])[0] as any;
+    if (/^7/.test(text(agent?.["bflc:marcKey"]))) return false;
+    const roles = asList(x["bf:role"] ?? x["role"]).map((r: any) => String(r?.["@id"] || "").replace(/^.*\/relators\/?/, "") || text(r)).filter(Boolean);
+    return !roles.length || roles.some((r: string) => /^(aut|cre|author|creator)$|مؤلف/i.test(r));
+  };
+  const fallbackPrimary = arr.some(marked) ? -1 : arr.findIndex(mayBePrimary);
 
   return arr.map((contrib, idx) => {
     const isPrimary = marked(contrib) || idx === fallbackPrimary;

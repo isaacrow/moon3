@@ -103,8 +103,8 @@ test('Arabic and romanization: linked 880 fields out, parallel values back in', 
   });
   const marc = bibframeToMarc(doc, { recordId: 'm1', now: NOW });
   const mrk = toMrk(marc);
-  assert.match(mrk, /^=100 {2}1\\\$6880-01\$aMīr Dāmād, Muḥammad Bāqir\$0[^$]+\$4aut$/m, 'the 100 keeps the romanization and links to its 880');
-  assert.match(mrk, /^=880 {2}1\\\$6100-01\/\(3\/r\$aمير داماد، محمد باقر\$0/m);
+  assert.match(mrk, /^=100 {2}1\\\$6880-01\$aMīr Dāmād, Muḥammad Bāqir\$eauthor\$0[^$]+\$4aut$/m, 'the 100 keeps the romanization and links to its 880');
+  assert.match(mrk, /^=880 {2}1\\\$6100-01\/\(3\/r\$aمير داماد، محمد باقر\$eauthor\$0/m);
   assert.match(mrk, /^=245 {2}10\$6880-02\$aal-Qabasāt\$cMīr Dāmād$/m);
   assert.match(mrk, /^=880 {2}10\$6245-02\/\(3\/r\$aالقبسات\$cمير داماد$/m, 'the 880 holds the Arabic, marked Arabic script, right to left');
   assert.match(mrk, /^=880 {2}\\1\$6264-03\/\(3\/r\$aطهران\$bTehran University Press\$c1977$/m, 'subfields with only one script are repeated in the 880');

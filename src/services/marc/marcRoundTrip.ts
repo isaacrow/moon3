@@ -4,6 +4,7 @@
  * - lost: no field with that tag came back;
  * - subfields lost: the field came back without one of its subfields;
  * - changed: the subfield came back with other words (punctuation and spacing aside).
+ * - an indicator that says something came back different: 041 1 (a translation), 490 1 (a traced series).
  * - an 880 (the Arabic form of a field) whose words did not come back is lost.
  * Fields Moon makes itself (001, 003, 005, 008, 040, 336-338 …) are left out of the comparison.
  * Kept free of the browser so CI and the tests can run it.
@@ -17,6 +18,8 @@ export interface RoundTripIssue { tag: string; kind: 'lost' | 'subfield-lost' | 
 
 /** Tags whose content Moon rebuilds rather than carries (compared elsewhere, or system fields). */
 const SKIP = /^(001|003|005|008|035|040|066|336|337|338|880|9\d\d)$/;
+/** Fields whose first indicator is a statement of its own: a translation (041), a traced series (490). */
+const INDICATOR = /^(041|490)$/;
 const norm = (s: string) => s.normalize('NFC').replace(/[\s.,:;/=+،؛]+$/u, '').replace(/^[\s[(]+|[\s\])]+$/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 export function toMoonDocument(r: MarcRecord): { '@graph': any[] } {
@@ -30,6 +33,11 @@ export function toMoonDocument(r: MarcRecord): { '@graph': any[] } {
 
 export function roundTrip(r: MarcRecord, now?: Date): { back: MarcRecord; issues: RoundTripIssue[] } {
   const back = bibframeToMarc(toMoonDocument(r) as any, { recordId: 'rt', now });
+  return { back, issues: compareRecords(r, back) };
+}
+
+/** What of the original `r` is not in `back`. */
+export function compareRecords(r: MarcRecord, back: MarcRecord): RoundTripIssue[] {
   const issues: RoundTripIssue[] = [];
   const out = back.fields.filter((f): f is DataField => !isControl(f));
   // An 880 came back when one 880 of the result has all its words (names' roles, $e, are rebuilt, so not compared).
@@ -43,9 +51,11 @@ export function roundTrip(r: MarcRecord, now?: Date): { back: MarcRecord; issues
     if (isControl(f) || SKIP.test(f.tag)) continue;
     const same = out.filter((g) => g.tag === f.tag);
     if (!same.length) { issues.push({ tag: f.tag, kind: 'lost' }); continue; }
-    // The returned field of this tag that shares most subfields with the original.
-    const score = (g: DataField) => f.subfields.filter(([c, v]) => g.subfields.some(([d, w]) => d === c && norm(w) === norm(v))).length;
+    // The returned field of this tag that shares most subfields with the original. (Not the $6 number: it is new
+    // in each record, so another field may carry it now.)
+    const score = (g: DataField) => f.subfields.filter(([c, v]) => c !== '6' && g.subfields.some(([d, w]) => d === c && norm(w) === norm(v))).length;
     const best = same.reduce((a, g) => (score(g) > score(a) ? g : a), same[0]);
+    if (INDICATOR.test(f.tag) && best.ind1 !== f.ind1) issues.push({ tag: f.tag, kind: 'changed', code: 'ind1', before: f.ind1, after: best.ind1 });
     for (const [code, value] of f.subfields) {
       if (/^[0-9]$/.test(code) || !norm(value)) continue; // links and system subfields ($0 $1 $6 …) are compared elsewhere
       const there = best.subfields.filter(([c]) => c === code);
@@ -53,7 +63,7 @@ export function roundTrip(r: MarcRecord, now?: Date): { back: MarcRecord; issues
       else if (!there.some(([, v]) => norm(v) === norm(value))) issues.push({ tag: f.tag, kind: 'changed', code, before: value, after: there[0][1] });
     }
   }
-  return { back, issues };
+  return issues;
 }
 
 /** Many records: how often each tag (or tag$code) is lost or changed, most frequent first. */
