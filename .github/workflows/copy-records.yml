@@ -1,8 +1,9 @@
 name: Copy records to the records table
 
 # Run by hand from the Actions tab (or `gh workflow run copy-records.yml -f mode=dry-run`).
-# Both modes first back up every key-value record; the backup and a report are kept as a
-# workflow artifact for 90 days. The key-value rows themselves are never changed.
+# The key-value rows themselves are never changed.
+# Only the report is kept (90 days). This repository is public, so anyone signed in to GitHub can download a
+# workflow's files: the records themselves, drafts included, must never be uploaded.
 on:
   workflow_dispatch:
     inputs:
@@ -37,11 +38,11 @@ jobs:
       - name: Back up and copy (${{ inputs.mode }})
         run: node scripts/copy-kv-records.mjs --${{ inputs.mode }}
 
-      - name: Keep the backup and report
+      - name: Keep the report (never the records)
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: records-${{ inputs.mode }}-${{ github.run_number }}
-          path: backups/
+          path: backups/copy-report-*.md
           retention-days: 90
           if-no-files-found: error

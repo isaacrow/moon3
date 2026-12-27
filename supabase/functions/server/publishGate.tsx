@@ -6,7 +6,11 @@
  * The same rules are published as SHACL shapes (shapesFromProfile), and the tests check that a SHACL
  * engine and this gate agree. The gate reads the stored editor document directly, which may still use
  * older shapes (unprefixed properties, titles as plain text or as a separate Title node).
+ *
+ * It also stops links that would mislead: an address LC, VIAF or Wikidata could never have given out, and an old
+ * link no program reads (outsideLinks.tsx).
  */
+import { linkProblems } from "./outsideLinks.tsx";
 import { MONOGRAPH_PROFILE, Profile, PropertyTemplate, ResourceTemplate } from "./profiles.tsx";
 
 export interface MissingField {
@@ -101,6 +105,12 @@ export function missingForPublish(document: any, profile: Profile = MONOGRAPH_PR
         }
       }
     }
+  }
+  for (const p of linkProblems(document)) {
+    const named = p.label ? `${p.label}: ${p.uri}` : p.uri;
+    missing.push(p.kind === "made-up"
+      ? { entity: "Work", field: "link", en: `a real address in place of a made-up one (${named})`, ar: `عنوان حقيقي بدل عنوان مختلَق (${named})` }
+      : { entity: "Work", field: "link", en: `a link picked again from the authority search (${named})`, ar: `رابط يُختار من جديد من بحث الاستناد (${named})` });
   }
   return missing;
 }

@@ -8,6 +8,7 @@
 //
 // Records with an edit waiting for review, or not published, are skipped and listed. Records with no
 // title to recover are listed for a person to unpublish or delete; they are not changed.
+// The report names records that are not published by id only: on GitHub anyone can read it.
 // Writes backups/legacy-records-<time>.json (every record as it was) and backups/legacy-report-<time>.md.
 
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -75,6 +76,7 @@ for (const r of rows) {
     report.placeholdersRemoved && `${report.placeholdersRemoved} dead placeholder links removed`,
     report.droppedDuplicates && `${report.droppedDuplicates} unread old copies dropped`,
     report.instanceLinked && 'Instance linked to its Work',
+    report.madeUpRemoved && `${report.madeUpRemoved} made-up addresses removed`,
     title !== r.title && `title "${r.title}" → "${title}"`,
   ].filter(Boolean).join(', ');
   todo.push({ r, title, document, summary: parts });
@@ -113,9 +115,9 @@ const report = [
   `- ${mode === 'apply' ? 'Repaired' : 'Would repair'}: **${done}** (each saved as a new published version, note "${NOTE}")`,
   ...todo.map(({ r, title, summary }) => `  - \`${r.id}\` "${title}": ${summary}`),
   `- Nothing to recover (no title anywhere; not changed — unpublish or delete them by hand): **${empty.length}**`,
-  ...empty.map((x) => `  - \`${x.id}\` "${x.title}"`),
+  ...empty.map((x) => `  - \`${x.id}\``),
   `- Skipped: **${skipped.length}**`,
-  ...skipped.map((s) => `  - \`${s.id}\` "${s.title}": ${s.reason}`),
+  ...skipped.map((s) => `  - \`${s.id}\`: ${s.reason}`),
   mode === 'dry-run' ? '\nNothing was kept: the changes ran inside a block that was rolled back.' : '',
 ].join('\n');
 const reportFile = `backups/legacy-report-${stamp}.md`;

@@ -6,8 +6,9 @@
  * Measures: terms outside BIBFRAME 3.0.1 / BFLC, properties holding the wrong kind of value, Work and Instance
  * cores, how many contributors, subjects, places and publishers point at an entity, Arabic text with a language
  * tag, typed (EDTF) dates, empty or junk values, placeholder addresses, and the entity file's outside links.
- * No imports: the vocabulary lists are passed in.
+ * The vocabulary lists are passed in; the only import is the pure check for made-up addresses.
  */
+import { isMadeUp } from './outsideLinks.tsx';
 
 export interface Vocabulary {
   bfClasses: Set<string>; bfObject: Set<string>; bfData: Set<string>;
@@ -125,6 +126,7 @@ export function auditNTriples(nt: string, vocab: Vocabulary, entities?: EntitySt
     if (!v || /^(undefined|null|\[object Object\]|NaN)$/i.test(v) || (/^[[{].*[\]}]$/.test(v) && v.includes('"'))) junk++;
     if (ARABIC.test(v)) { arabic++; if (t.o.lang) arabicTagged++; }
   }
+  const madeUp = new Set(triples.flatMap((t) => [t.s, t.o]).filter((x) => x.kind === 'iri' && isMadeUp(x.v)).map((x) => x.v));
   const entityIris = new Set(triples.flatMap((t) => [t.s, t.o]).filter((x) => x.kind === 'iri' && ENTITY.test(x.v)).map((x) => x.v.replace(/#.*$/, '')));
   const entitiesWithLinks = entities?.withOutsideLinks ?? [...entityIris].filter((e) => (bySubject.get(e) || []).some((x) => SAME_AS.test(x.p))).length;
   const entityTotal = entities?.total ?? entityIris.size;
@@ -152,6 +154,7 @@ export function auditNTriples(nt: string, vocab: Vocabulary, entities?: EntitySt
       M('rangeErrors', 'Values of the wrong kind', 'قيم من نوع خاطئ', sum(rangeErrors), 0, 'none'),
       M('junk', 'Empty or junk values', 'قيم فارغة أو تالفة', junk, 0, 'none'),
       M('placeholders', 'Placeholder addresses', 'عناوين مؤقتة', placeholders, 0, 'none'),
+      M('madeUpAddresses', 'Made-up LC, VIAF or Wikidata addresses', 'عناوين مختلَقة لمكتبة الكونغرس أو VIAF أو ويكي بيانات', madeUp.size, 0, 'none'),
     ],
     unknownTerms,
     rangeErrors,

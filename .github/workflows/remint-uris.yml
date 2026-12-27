@@ -2,8 +2,9 @@ name: Re-mint record URIs
 
 # Run by hand from the Actions tab (or `gh workflow run remint-uris.yml -f mode=dry-run`).
 # Gives published records that still carry placeholder ids permanent https://mooon.site/resource/...
-# URIs, saved as a new published version. Both modes first back up every record; the backup and a
-# report are kept as a workflow artifact for 90 days.
+# URIs, saved as a new published version, so the version before it stays in the record's history.
+# Only the report is kept (90 days). This repository is public, so anyone signed in to GitHub can download a
+# workflow's files: the records themselves, drafts included, must never be uploaded.
 on:
   workflow_dispatch:
     inputs:
@@ -38,11 +39,11 @@ jobs:
       - name: Back up and re-mint (${{ inputs.mode }})
         run: node scripts/remint-uris.mjs --${{ inputs.mode }}
 
-      - name: Keep the backup and report
+      - name: Keep the report (never the records)
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: remint-${{ inputs.mode }}-${{ github.run_number }}
-          path: backups/
+          path: backups/remint-report-*.md
           retention-days: 90
           if-no-files-found: error

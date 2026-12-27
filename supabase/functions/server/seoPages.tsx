@@ -16,6 +16,10 @@ export interface BookFacts extends AskRecord {
   publisher?: string;
   /** The Work's permanent linked-data address (mooon.site/resource/work/...). */
   workUri?: string;
+  /** The author's Moon address, the same author elsewhere (LC, VIAF, Wikidata …), and whether it is a body. */
+  creatorUri?: string;
+  creatorSameAs?: string[];
+  creatorIsBody?: boolean;
   /** The Moon entities the record names (its people, places, subjects), for links to their own plain pages. */
   entities?: Array<{ kind: string; id: string; label: string }>;
 }
@@ -34,6 +38,16 @@ const text = (v: any): string => {
 const typed = (n: any, t: string) => list(n?.["@type"]).some((x: any) => String(x).endsWith(t));
 const get = (n: any, k: string) => n?.[`bf:${k}`] ?? n?.[k];
 
+/** MARC language codes as the BCP 47 tags HTML and schema.org read; others stay as they are ("ota"). */
+const WEB_LANGUAGE: Record<string, string> = {
+  ara: "ar", eng: "en", per: "fa", fas: "fa", fre: "fr", fra: "fr", ger: "de", deu: "de", tur: "tr", urd: "ur",
+  heb: "he", kur: "ku", spa: "es", ita: "it", rus: "ru", lat: "la", por: "pt",
+};
+export const webLanguage = (code: string) => WEB_LANGUAGE[code.toLowerCase()] || code;
+/** A note that there is no publisher or scribe to name is not a publisher. */
+const NOT_NAMED = /غير (مصرح|معروف|مذكور|محدد)|بدون ناشر|^\W*(د\.?\s?ن|s\.?\s?n)\W*$|not (stated|identified|known)|^unknown/i;
+const OUTSIDE = /^https?:\/\/(id\.loc\.gov\/(authorities|rwo)|(www\.)?viaf\.org|(www\.)?wikidata\.org|(www\.)?isni\.org|orcid\.org)\//;
+
 /** The facts of one published record: Ask Moon's reading of it, plus ISBN, publisher and its permanent address. */
 export function bookFactsOf(r: { id: string; title?: string; document?: any }, site = SITE): BookFacts {
   const base = askRecordOf(r, site);
@@ -43,8 +57,14 @@ export function bookFactsOf(r: { id: string; title?: string; document?: any }, s
   const instance = graph.find((n) => typed(n, "Instance")) || {};
   const work = graph.find((n) => typed(n, "Work") && String(n?.["@id"] || "").startsWith(`${site}/resource/work/`));
   const isbn = list(get(instance, "identifiedBy")).map(deref).filter((i) => typed(i, "Isbn")).map((i) => text(get(i, "value") ?? i?.["rdf:value"])).find(Boolean);
-  const publisher = list(get(instance, "provisionActivity")).map(deref).map((p) => text(deref(get(p, "agent")))).find(Boolean);
-  return { ...base, ...(isbn ? { isbn } : {}), ...(publisher ? { publisher } : {}), ...(work ? { workUri: work["@id"] } : {}) };
+  const publisher = list(get(instance, "provisionActivity")).map(deref).map((p) => text(deref(get(p, "agent")))).find((n) => n && !NOT_NAMED.test(n));
+  const agent = deref(get(list(get(graph.find((n) => typed(n, "Work")), "contribution")).map(deref)[0], "agent"));
+  const agentId = typeof agent?.["@id"] === "string" ? agent["@id"] : "";
+  const creatorSameAs = [...new Set([agentId, ...list(agent?.["owl:sameAs"]).map((x) => (typeof x === "string" ? x : x?.["@id"]))])].filter((u) => typeof u === "string" && OUTSIDE.test(u));
+  return { ...base, ...(isbn ? { isbn } : {}), ...(publisher ? { publisher } : {}), ...(work ? { workUri: work["@id"] } : {}),
+    ...(agentId.startsWith(`${site}/resource/agent/`) ? { creatorUri: agentId } : {}),
+    ...(creatorSameAs.length ? { creatorSameAs } : {}),
+    ...(["Organization", "Jurisdiction", "Meeting"].some((t) => typed(agent, t)) ? { creatorIsBody: true } : {}) };
 }
 
 export const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
@@ -71,8 +91,12 @@ export function bookJsonLd(f: BookFacts, site = SITE): string {
     "@type": "Book",
     name: f.title,
     url: plainPageUrl(f.id, site),
-    ...(f.creator ? { author: { "@type": "Person", name: f.creator } } : {}),
-    ...(f.language ? { inLanguage: f.language } : {}),
+    ...(f.creator ? { author: {
+      "@type": f.creatorIsBody ? "Organization" : "Person", name: f.creator,
+      ...(f.creatorUri ? { "@id": f.creatorUri } : {}),
+      ...(f.creatorSameAs?.length ? { sameAs: f.creatorSameAs } : {}),
+    } } : {}),
+    ...(f.language ? { inLanguage: webLanguage(f.language) } : {}),
     ...(f.subjects?.length ? { about: f.subjects.slice(0, 12) } : {}),
     ...(f.isbn ? { isbn: f.isbn } : {}),
     ...(f.publisher ? { publisher: { "@type": "Organization", name: f.publisher } } : {}),
@@ -93,7 +117,7 @@ export function bookPageHtml(f: BookFacts, site = SITE): string {
     ? (["jsonld", "ttl", "rdf", "nt"] as const).map((e) => `<a href="${esc(`${f.workUri}.${e}`)}">${e === "jsonld" ? "JSON-LD" : e === "ttl" ? "Turtle" : e === "rdf" ? "RDF/XML" : "N-Triples"}</a>`).join(" · ")
     : "";
   return `<!doctype html>
-<html lang="${esc(f.language && /^[a-z]{2,3}$/.test(f.language) ? f.language : "ar")}">
+<html lang="${esc(f.language && /^[a-z]{2,3}$/.test(f.language) ? webLanguage(f.language) : "ar")}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

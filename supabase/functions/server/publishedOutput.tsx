@@ -13,9 +13,11 @@
  * 4. Kinds of value: an object property given text gets a node (an LC vocabulary address for codes such as
  *    "rda" or "ara", a link for a web address, else a labelled node of the property's class); a text property
  *    given a node gets the node's text.
+ * 5. Fields the old editor saved without a prefix ("title", "isbn"), which linked-data tools skip in silence, get
+ *    their BIBFRAME name when the record does not already say it; the rest are left out, as they always were.
  */
 import { readDate } from "./hijri.tsx";
-import { BF_OBJECT_PROPERTIES, BF_DATATYPE_PROPERTIES } from "./bibframeTerms.generated.tsx";
+import { BF_OBJECT_PROPERTIES, BF_DATATYPE_PROPERTIES, BF_PROPERTY_DOMAINS, BF_SUPERCLASSES } from "./bibframeTerms.generated.tsx";
 
 const ARABIC = /[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]/;
 const LATIN = /[A-Za-zÀ-ɏḀ-ỿ]/;
@@ -152,6 +154,37 @@ function fixNode(n: any, parentKey = ""): any {
   return out;
 }
 
+const OLD_NAMES: Record<string, string> = { isbn: "rdf:value", geographicAreaCode: "bf:geographicCoverage", label: "rdfs:label" };
+const isKindOf = (cls: string, base: string, seen = new Set<string>()): boolean => {
+  if (cls === base) return true;
+  if (seen.has(cls)) return false;
+  seen.add(cls);
+  return (BF_SUPERCLASSES[cls] || []).some((s) => isKindOf(s, base, seen));
+};
+const isEmpty = (v: any) => all(v).every((x) => typeof x === "string" && !x.trim());
+
+/**
+ * A node with its unprefixed fields named, in it and in the nodes inside it. A field already there under its own
+ * name wins; one BIBFRAME does not allow on this kind of node is left out. An old link ("uri") is never turned into
+ * an address here: it was never checked, and the publish gate asks a person to pick it again (outsideLinks.tsx).
+ */
+function nameOldFields(n: any): any {
+  if (Array.isArray(n)) return n.map(nameOldFields);
+  if (!n || typeof n !== "object" || "@value" in n) return n;
+  const out: any = {};
+  for (const [k, v] of Object.entries(n)) if (k.startsWith("@") || k.includes(":")) out[k] = k.startsWith("@") ? v : nameOldFields(v);
+  if (!out["@type"] && typeof n.type === "string" && /^bf:[A-Z]\w+$/.test(n.type)) out["@type"] = n.type;
+  const classes = all(out["@type"]).map((t: any) => String(t).replace(/^.*[:#/]/, ""));
+  for (const [k, v] of Object.entries(n)) {
+    if (k.startsWith("@") || k.includes(":") || isEmpty(v)) continue;
+    const domain = BF_PROPERTY_DOMAINS[k];
+    if (domain && classes.length && !classes.some((c) => isKindOf(c, domain))) continue;
+    const name = OLD_NAMES[k] || (BF_OBJECT_PROPERTIES.has(k) || BF_DATATYPE_PROPERTIES.has(k) ? `bf:${k}` : "");
+    if (name && out[name] === undefined) out[name] = nameOldFields(v);
+  }
+  return out;
+}
+
 /** The Work's bf:creator values as a primary contribution each (unless already a contribution). */
 function creatorsToContributions(n: any): any {
   if (!n || typeof n !== "object" || n["bf:creator"] === undefined) return n;
@@ -250,7 +283,7 @@ export function completeRecord(graph: any[], fallbackTitle?: string): any[] {
 export function finishPublished(document: any, options: { title?: string } = {}): any {
   const graph = Array.isArray(document?.["@graph"]) ? document["@graph"] : [];
   // MARC fields kept for the round trip (moonext:marcField) stay in Moon; they are not published.
-  const withoutMarc = graph.map((node: any) => { if (!node || !("moonext:marcField" in node)) return node; const { ["moonext:marcField"]: _kept, ...rest } = node; return rest; });
+  const withoutMarc = graph.map((node: any) => { if (!node || !("moonext:marcField" in node)) return node; const { ["moonext:marcField"]: _kept, ...rest } = node; return rest; }).map(nameOldFields);
   currentLang = scriptLanguage(withoutMarc);
   return { ...document, "@graph": completeRecord(withoutMarc.map((node: any) => legacyToBibframe(creatorsToContributions(node))), options.title).map((node: any) => fixNode(node)) };
 }
