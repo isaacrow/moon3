@@ -74,7 +74,14 @@ function hubOf(titleField: DataField, titleCode: 'a' | 't', nameField?: DataFiel
 export const MAPPED = /^(010|020|022|024|035|040|043|050|082|1(00|10|11|30)|24[05]|246|250|26[04]|300|33[678]|490|50[0-6]|52[01]|540|546|58[68]|6(00|10|11|30|48|50|51|53|55)|7(00|10|11|30)|8(00|10|11|30)|856|880)$/;
 
 /** Fields whose Arabic form (their 880) is read into BIBFRAME beside the romanized one. Any other 880 is kept as MARC. */
-const READS_880 = /^(245|246|250|260|264|490|[17](00|10|11))$/;
+export const READS_880 = /^(245|246|250|260|264|490|[17](00|10|11))$/;
+
+/** The subfields of those fields whose Arabic form is read; any other subfield of an 880 is written from the romanized field. */
+const READS_880_CODES: Record<string, RegExp> = { '245': /[abnpc]/, '246': /[ab]/, '250': /a/, '260': /[ab]/, '264': /[ab]/, '490': /[av]/ };
+export const reads880Code = (tag: string, code: string) => (READS_880_CODES[tag] || /[abcd]/).test(code);
+/** A value's letters and digits only: what two forms of it are compared by. */
+export const lettersOf = (v: string) => v.normalize('NFC').replace(/[\s\p{P}\p{S}\u200e\u200f\u202a-\u202e]/gu, '').toLowerCase();
+export const ARABIC_SCRIPT = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿]/;
 
 /** Mapped, but with subfields BIBFRAME does not hold here; kept as well (see above). */
 export const PARTLY_MAPPED = /^(020|082|250|260|502|505|856)$/;
@@ -84,8 +91,18 @@ export interface ImportedMarcRecord { work: any; instance: any; item: any; title
 export function marcToBibframe(r: MarcRecord): ImportedMarcRecord {
   // Parallel scripts: a field with $6 880-NN has its Arabic form in the 880 whose $6 is TAG-NN.
   const linked = (f: DataField | undefined): DataField | undefined => {
+    if (!f) return undefined;
     const n = (sub(f, '6').match(/^880-(\d+)/) || [])[1];
-    return n && f ? data(r, '880').find((x) => sub(x, '6').startsWith(`${f.tag}-${n}`)) : undefined;
+    const alts = data(r, '880');
+    const of = (tag: string) => alts.filter((x) => sub(x, '6').startsWith(`${tag}-`));
+    if (n) {
+      const exact = alts.find((x) => sub(x, '6').startsWith(`${f.tag}-${n}`));
+      if (exact || !/^26[04]$/.test(f.tag)) return exact;
+      // A record moved from 260 to 264 whose 880 still says 260 (or the other way round): the number pairs them.
+      return alts.find((x) => sub(x, '6').startsWith(`${f.tag === '260' ? '264' : '260'}-${n}`));
+    }
+    // The field lost its $6 but its Arabic form did not: they pair when the record has one of each and no doubt.
+    return READS_880.test(f.tag) && data(r, f.tag).length === 1 && of(f.tag).length === 1 && !sub(of(f.tag)[0], '6').startsWith(`${f.tag}-00`) ? of(f.tag)[0] : undefined;
   };
   const both = (main: string, alt: string | undefined): string | string[] => {
     const m = clean(main);
@@ -203,7 +220,7 @@ export function marcToBibframe(r: MarcRecord): ImportedMarcRecord {
   }
   if (langs.length) work['bf:language'] = langs.length === 1 ? { '@id': `${VOCAB}/languages/${langs[0]}` } : langs.map((l) => ({ '@id': `${VOCAB}/languages/${l}` }));
   // Geographic area codes (043 $a "a-iq---") as the Work's geographic coverage.
-  const areas = data(r, '043').flatMap((f) => subs(f, 'a')).map((v) => v.trim().replace(/-+$/, '')).filter((v) => /^[a-z]{1,3}(-[a-z]{2,3})?$/.test(v));
+  const areas = data(r, '043').flatMap((f) => subs(f, 'a')).map((v) => v.trim().replace(/-+$/, '')).filter((v) => /^(?=.{1,7}$)[a-z]{1,4}(-[a-z]{2,3}){0,2}$/.test(v)); // up to three parts: "n-us-dc"
   if (areas.length) work['bf:geographicCoverage'] = areas.map((a) => ({ '@id': `${VOCAB}/geographicAreas/${a}` }));
   const rdaNode = (tag: string, vocab: string) => {
     const f = data(r, tag)[0];
@@ -267,7 +284,12 @@ export function marcToBibframe(r: MarcRecord): ImportedMarcRecord {
   if (sub(f300, 'a')) instance['bf:extent'] = { '@type': 'bf:Extent', 'rdfs:label': clean([sub(f300, 'a').replace(/\s*:\s*$/, ''), sub(f300, 'b')].filter(Boolean).join(' : ')) };
   if (sub(f300, 'c')) instance['bf:dimensions'] = clean(sub(f300, 'c'));
   const series = data(r, '490').flatMap((f) => {
-    const s = (x: DataField | undefined) => [sub(x, 'a'), sub(x, 'v')].filter(Boolean).join(' ; ');
+    // One statement, "Series ; 7": the ISBD mark that ends $a ("Silsilah ;", "سلسلة ؛") is not written twice.
+    const s = (x: DataField | undefined) => {
+      const name = subs(x, 'a').map((v) => v.trim()).filter(Boolean).join(' ');
+      const volume = sub(x, 'v').replace(/^[\s\u200e\u200f]+/u, '');
+      return volume ? [name.replace(/[\s;؛\u200e\u200f]+$/u, ''), volume].filter(Boolean).join(' ; ') : name;
+    };
     const v = both(s(f), s(linked(f)));
     return Array.isArray(v) ? v : [v];
   }).filter(Boolean);
@@ -348,16 +370,34 @@ export function marcToBibframe(r: MarcRecord): ImportedMarcRecord {
   // Fields Moon maps only in part (020 $q $c, 082 prime marks, 250 $b, 260 as it was, 502 $b-$d, 505 $t $r, 856 $d $f $z …) are kept too: on export the kept
   // field is used while it still says what the record says (see bibframeToMarc), else Moon's own is.
   const kept = r.fields.filter((f): f is DataField => !isControl(f) && (!MAPPED.test(f.tag) || PARTLY_MAPPED.test(f.tag))).map((f) => toMarcKey(f, /^$/));
+  // Whether export writes this Arabic form again from what was read: each subfield is either read, or says the same
+  // as the romanized field ($c "1417 [1996]"). A date given in other words or digits, or another $i, is not.
+  const writtenAgain = (alt: DataField, base: DataField) => {
+    const seen: Record<string, number> = {};
+    let arabic = false;
+    const every = alt.subfields.filter(([c]) => /[a-df-z]/.test(c)).every(([c, v]) => {
+      const i = (seen[c] = (seen[c] ?? -1) + 1);
+      const same = subs(base, c)[i];
+      if (reads880Code(base.tag, c) && (i === 0 || /^(26[04]|490)$/.test(base.tag)) && same !== undefined) {
+        // By its letters: an Arabic comma alone is not Arabic script.
+        if (ARABIC_SCRIPT.test(lettersOf(v)) && !ARABIC_SCRIPT.test(same)) { arabic = true; return true; }
+      }
+      return same !== undefined && lettersOf(same) === lettersOf(v);
+    });
+    return every && arabic;
+  };
   // Arabic forms Moon does not read (880 of a subject, a note, a uniform title …) are kept with the field they pair,
   // so the pair goes back out together. An 880 that pairs nothing ($6 500-00) is kept by itself.
   for (const f of data(r, '880')) {
     const [, tag, n] = sub(f, '6').match(/^(\d{3})-(\d+)/) || [];
     if (!tag) { kept.push(toMarcKey(f, /^$/)); continue; }
-    const base = n === '00' ? undefined : data(r, tag).find((x) => sub(x, '6').startsWith(`880-${n}`));
-    if (base && READS_880.test(tag) && !(tag.startsWith('7') && sub(base, 't')) && linked(base) === f && (/^[17]/.test(tag) || data(r, tag)[0] === base || /^(246|26[04]|490)$/.test(tag))) continue;
+    const base = n === '00' ? undefined : data(r, tag).find((x) => sub(x, '6').startsWith(`880-${n}`)) || r.fields.find((x): x is DataField => !isControl(x) && x.tag !== '880' && linked(x) === f);
+    if (base && READS_880.test(base.tag) && !(base.tag.startsWith('7') && sub(base, 't')) && linked(base) === f && (/^[17]/.test(base.tag) || data(r, base.tag)[0] === base || /^(246|26[04]|490)$/.test(base.tag))
+      && (/^[17]/.test(base.tag) || writtenAgain(f, base))) continue;
     const baseKey = base && toMarcKey(base, /^$/);
     if (baseKey && !kept.includes(baseKey)) kept.push(baseKey);
-    kept.push(toMarcKey(f, /^$/));
+    // Its $6 names the field it pairs here (an 880 of a 260 whose field is now 264 says 264).
+    kept.push(toMarcKey(base && base.tag !== tag ? { ...f, subfields: f.subfields.map(([c, v]) => (c === '6' ? [c, base.tag + v.slice(3)] : [c, v]) as [string, string]) } : f, /^$/));
   }
   if (kept.length) instance['moonext:marcField'] = kept;
 

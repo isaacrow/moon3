@@ -8,6 +8,7 @@ Newest first. Each line names the pull request that made the change.
 - Search: Persian letters match Arabic ones (کتاب = كتاب), small words no longer hide a book, and a search test of 250 questions blocks a change that makes search worse. Titles that only name a kind of collection (رسائل, Selected works) are never joined without a person. (#236)
 - Public pages: search engines are given each book's own page and title; the catalogue, the sitemap, the book list and the scorecard give one book count; every address a record was given answers; the privacy page covers reader accounts; fonts come from Moon, not Google. (#237, #238)
 - MARC import keeps the original record, names what it could not carry, and brings every Arabic form (880) back on export. (#239)
+- Arabic MARC records come back whole: area codes of three parts (n-us-dc), the number of a series held in two scripts, and Arabic publisher lines with their own dates. Of 137 Library of Congress records with Arabic fields, 126 now return complete, up from 65, and none of their 632 Arabic fields is lost.
 - The catalogue opens a list of results or one book without downloading every book; public searches are counted by kind of caller, so robots can be seen before anything is limited.
 - What readers do, day by day, for the Super Admin; a clear way from the catalogue to the editor. (#233, #234, #235)
 - Asteroid Belt sign-in page. (#230, #231, #232)
