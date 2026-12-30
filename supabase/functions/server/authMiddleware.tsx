@@ -5,7 +5,7 @@
  * CRITICAL: NO ENDPOINT should bypass this middleware
  */
 
-import { Context } from "npm:hono";
+import { Context } from "npm:hono@4.13.28";
 import * as multiTenant from "./multiTenant.tsx";
 import * as jwtAuth from "./jwtAuth.tsx";
 

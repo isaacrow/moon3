@@ -20,7 +20,7 @@
  * candidates here to be scored. Decisions (rejected candidates, "not in LC") are kept per record, as for entities
  * (reconcileQueue.tsx), and a rejected candidate is never suggested again. Nothing is linked without a person.
  */
-import { Hono } from "npm:hono";
+import { Hono } from "npm:hono@4.13.28";
 import { getClient } from "./db.tsx";
 import * as kv from "./kv_store.tsx";
 import * as recordStore from "./recordStore.tsx";

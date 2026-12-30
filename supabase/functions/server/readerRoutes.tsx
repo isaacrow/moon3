@@ -19,7 +19,7 @@
  * One sign-in for the catalogue and Moon Studio (/api/one/...) is in oneAccountRoutes.tsx; it uses the helpers
  * exported here.
  */
-import { Hono } from "npm:hono";
+import { Hono } from "npm:hono@4.13.28";
 import * as kv from "./kv_store.tsx";
 import { getClient } from "./db.tsx";
 import {

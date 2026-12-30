@@ -1,7 +1,7 @@
 // Server v3.1 - enterprise pattern: env-only API key, redeployed with fresh secret
-import { Hono } from "npm:hono";
-import { cors } from "npm:hono/cors";
-import { logger } from "npm:hono/logger";
+import { Hono } from "npm:hono@4.13.28";
+import { cors } from "npm:hono@4.13.28/cors";
+import { logger } from "npm:hono@4.13.28/logger";
 import * as kv from "./kv_store.tsx";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { parseJSONLD } from "./rdfParser.tsx";

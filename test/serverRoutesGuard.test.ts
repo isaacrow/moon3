@@ -25,3 +25,12 @@ test('open addresses show published records only: none reads the old copies of e
   assert.match(discovery, /IMPORTED = 'moon:record:imported-'/);
   assert.match(read('index.tsx'), /async function publicDocument[\s\S]{0,200}getPublishedRecord\(id\)/);
 });
+
+test('the server names one exact version of Hono: with none, a deploy takes the newest, a new major version too', () => {
+  const versions = new Set<string>();
+  for (const file of readdirSync(DIR).filter((f) => /\.tsx?$/.test(f))) {
+    for (const m of readFileSync(`${DIR}/${file}`, 'utf8').matchAll(/["']npm:hono(@[^/"']+)?/g)) versions.add(m[1] || 'none');
+  }
+  assert.equal(versions.size, 1);
+  assert.match([...versions][0], /^@\d+\.\d+\.\d+$/);
+});

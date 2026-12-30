@@ -14,7 +14,7 @@
  * Errors answer { success: false, error, message? } with the reader codes (readerAccount.ts words them).
  * The old routes (/api/accounts/login, /reader/login, ...) still work for pages loaded before this change.
  */
-import { Hono } from "npm:hono";
+import { Hono } from "npm:hono@4.13.28";
 import { getClient } from "./db.tsx";
 import * as kv from "./kv_store.tsx";
 import { hashPassword, verifyPassword, tryKeys, clientAddress, lockMessage } from "./signInSafety.tsx";
