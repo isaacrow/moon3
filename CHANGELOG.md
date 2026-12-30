@@ -4,7 +4,7 @@ Newest first. Each line names the pull request that made the change.
 
 ## December 2026
 
-- Manuscript records carry real links: people to Wikidata, the Library of Congress and VIAF, subjects and terms to the Library of Congress. The links come along when Moon takes a record in.
+- Manuscript records carry real links: people to Wikidata, the Library of Congress and VIAF, subjects and terms to the Library of Congress. The links come along when Moon takes a record in. They also say what the Library's own converter reads: ink, script, colour, owners, repairs, copies kept elsewhere.
 - The highlight of the open section, a section's icon and a book's cover glide from one screen of Moon to the next, and cards rise one after another, with the public catalogue's timing.
 - Sign-in opens with the moon and its asteroid belt behind it. Whoever chose another picture keeps it.
 - The two programs have an "In its own tab" button, for browsers that do not show a program of this computer inside a website.

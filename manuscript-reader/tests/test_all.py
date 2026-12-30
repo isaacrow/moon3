@@ -898,6 +898,17 @@ def test_linked_catalogue():
     assert any(s == copy and o.endswith("relators/scr") for s, p, o in G[0].t)        # the copyist belongs to the copy, not to the work
 
 
+def test_what_the_library_of_congress_reads():
+    """The fields that its own converter (marc2bibframe2) turns into statements, and copies kept elsewhere"""
+    from reader import bibframe as b
+    f = lambda tag, *S: dict(tag=tag, control=False, subfields=[list(x) for x in S])
+    T = b.ttl([b.record(dict(folder_name="x", fields=[f("245", ("a", "كتاب /"), ("n", "الجزء الاول")), f("340", ("a", "ورق"), ("c", "خط النسخ"), ("d", "حبر"), ("g", "اسود")), f("082", ("a", "615.5")),
+        f("535", ("a", "مكتبة مجلس الشورى : 5،"), ("c", "طهران، ايران")), f("561", ("a", "عليها تملك")), f("583", ("a", "ترميم"), ("k", "اسم العامل"))]))])
+    for x in ("bf:partNumber", "bf:Script", "bf:AppliedMaterial", "bf:ColorContent", "bf:ClassificationDdc", "نسخة أخرى: مكتبة مجلس الشورى : 5، طهران", "bf:custodialHistory", "ترميم"):
+        assert x in T, x
+    assert "اسم العامل" not in T                                     # who did the repair stays out
+
+
 def test_real_links():
     """A person is tied to the outside only when name, father and year agree; one person has one address in every record"""
     from reader import authority as a, bibframe as b

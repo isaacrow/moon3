@@ -15,7 +15,7 @@ from . import ROOT, authority
 
 NS = dict(bf="http://id.loc.gov/ontologies/bibframe/", rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#", rdfs="http://www.w3.org/2000/01/rdf-schema#", xsd="http://www.w3.org/2001/XMLSchema#",
           oa="http://www.w3.org/ns/oa#", dcterms="http://purl.org/dc/terms/", schema="http://schema.org/", prov="http://www.w3.org/ns/prov#",
-          madsrdf="http://www.loc.gov/mads/rdf/v1#", owl="http://www.w3.org/2002/07/owl#")
+          madsrdf="http://www.loc.gov/mads/rdf/v1#", owl="http://www.w3.org/2002/07/owl#", note="http://id.loc.gov/vocabulary/mnotetype/")
 LOC = "http://id.loc.gov/vocabulary/"
 KINDS = ("ttl", "jsonld", "rdf", "nt")
 ROLE = (("ناسخ", "scr"), ("مؤلف", "aut"), ("مترجم", "trl"), ("شارح", "cwt"), ("محش", "ann"), ("مالك", "fmo"), ("واقف", "dnr"), ("مصحح", "crr"), ("خطاط", "cll"), ("جامع", "com"))
@@ -114,9 +114,8 @@ def record(r, found=None):
     for s, t in ((W, uniform or main), (I, main)):
         if t:
             g.add(s, "rdfs:label", lit(t))
-            g.node(s, "bf:title", "Title", mainTitle=lit(t))
-    if one(title, "b") and main:
-        g.node(I, "bf:title", "VariantTitle", mainTitle=lit(tidy(one(title, "b"))))
+            g.node(s, "bf:title", "Title", mainTitle=lit(t), partNumber=lit(tidy(one(title, "n"))), partName=lit(tidy(one(title, "p"))),
+                   subtitle=lit(tidy(one(title, "b"))) if s == I else None)
     g.add(I, "bf:responsibilityStatement", lit(tidy(one(title, "c"))) if one(title, "c") else None)
     for _, s in fields(r, "246"):
         g.node(W, "bf:title", "VariantTitle", mainTitle=lit(tidy(one(s, "a")))) if tidy(one(s, "a")) else None
@@ -163,6 +162,14 @@ def record(r, found=None):
     for _, s in fields(r, "050"):
         if one(s, "a"):
             c = g.node(W, "bf:classification", "ClassificationLcc", classificationPortion=lit(one(s, "a"), ""), itemPortion=lit(one(s, "b") or "", ""))
+    for _, s in fields(r, "082"):
+        if re.match(r"\d{3}", one(s, "a") or ""):
+            g.node(W, "bf:classification", "ClassificationDdc", classificationPortion=lit(one(s, "a").strip(), ""))
+    for _, s in fields(r, "043"):
+        for k, v in s:
+            if k == "a" and re.fullmatch(r"[a-z]-[a-z-]{2,5}", v.strip()):
+                g.add(W, "bf:geographicCoverage", LOC + "geographicAreas/" + v.strip().rstrip("-"))
+    g.add(I, "bf:issuance", LOC + "issuance/mono" if main else None)
     for tag, prop, where, vocabulary in (("336", "bf:content", W, "contentTypes/"), ("337", "bf:media", I, "mediaTypes/"), ("338", "bf:carrier", I, "carriers/")):
         for _, s in fields(r, tag):
             if re.fullmatch(r"[a-z]{1,4}", one(s, "b") or ""):
@@ -181,13 +188,48 @@ def record(r, found=None):
             m = g.node(I, "bf:baseMaterial", "BaseMaterial", tidy(one(s, "a")))
             if "ورق" in one(s, "a"):
                 g.add(m, "madsrdf:hasBroaderExternalAuthority", LOC + "mmaterial/pap")
-        for k in "cgd":
-            if tidy(one(s, k)):
-                g.node(I, "bf:note", "Note", tidy(one(s, k)))
-    for tag, s in fields(r, "351", "500", "505", "510", "520", "525", "541", "546", "561", "562", "563", "590", "591", "592"):
+        for k, v in s:                                               # the cataloguer sometimes put the script where the ink goes: the words decide
+            v = tidy(v).rstrip(". ")
+            if k not in "cgd" or not v:
+                continue
+            if v.startswith("خط"):
+                g.node(I, "bf:productionMethod", "ProductionMethod", v)
+                g.node(I, "bf:notation", "Script", v)
+            elif "حبر" in v:
+                g.add(g.node(I, "bf:appliedMaterial", "AppliedMaterial", v), "madsrdf:hasBroaderExternalAuthority", LOC + "mmaterial/ink")
+            elif k == "g":
+                g.node(I, "bf:colorContent", "ColorContent", v)
+            else:
+                g.node(I, "bf:note", "Note", v)
+    for _, s in fields(r, "351"):
+        t = tidy(one(s, "b") or one(s, "a")).rstrip(". ")
+        if t:
+            g.node(I, "bf:collectionArrangement", "CollectionArrangement", pattern=lit(t))
+    for _, s in fields(r, "561"):
+        g.add(T, "bf:custodialHistory", lit(tidy(one(s, "a"))) if one(s, "a") else None)
+    for _, s in fields(r, "505"):
+        g.node(W, "bf:tableOfContents", "TableOfContents", tidy(" ".join(v for k, v in s if k in "atrg")))
+    for _, s in fields(r, "535"):                                    # other copies of the same text, and who keeps them
+        t = "، ".join(x for x in (tidy(one(s, "a")), tidy(one(s, "c"))) if x)
+        if t:
+            g.node(I, "bf:note", "Note", "نسخة أخرى: " + t)
+    for _, s in fields(r, "583"):                                    # repairs: what, when, where; the names of the staff stay out
+        t = "؛ ".join(tidy(v).rstrip(". ") for k, v in s if k in "acdhij" and tidy(v))
+        if t:
+            g.kind(g.node(T, "bf:note", "Note", t), "note:action")
+    for _, s in fields(r, "740", "776"):
+        t = tidy(one(s, "t") or (one(s, "a") if not one(s, "d") else "")).rstrip(". ")
+        if t:
+            other = any(k in "tdh" for k, _ in s)
+            o = g.node(I if other else W, "bf:relation", "Relation")
+            g.node(o, "bf:relationship", "Relationship", tidy(one(s, "i")) or ("متاح ايضا" if other else "عنوان مرتبط"))
+            w = g.node(o, "bf:associatedResource", "Instance" if other else "Work", t, responsibilityStatement=lit(tidy(one(s, "a"))) if other else None,
+                       editionStatement=lit(tidy(one(s, "b"))), provisionActivityStatement=lit(tidy(one(s, "d"))))
+            g.node(w, "bf:title", "Title", mainTitle=lit(t))
+    for tag, s in fields(r, "500", "510", "520", "525", "541", "546", "562", "563", "590", "591", "592"):
         t = " ".join(v.strip() for k, v in s if k not in "0123456789u" and v)
         if t:
-            g.node(T if tag in ("541", "561", "562", "563") else I, "bf:note", "Summary" if tag == "520" else "Note", t)
+            g.node(T if tag in ("541", "562", "563") else I, "bf:note", "Summary" if tag == "520" else "Note", t)
     c = next((one(s, "a") for _, s in fields(r, "098", "099", "090") if one(s, "a")), r.get("call_number"))
     if c:
         g.node(T, "bf:identifiedBy", "ShelfMark", **{}) and g.add(f"{g.base}ShelfMark-{g.n}", "rdf:value", lit(c, ""))
@@ -200,6 +242,13 @@ def record(r, found=None):
     a = g.node(I, "bf:adminMetadata", "AdminMetadata")
     g.node(a, "bf:identifiedBy", "Local")
     g.add(f"{g.base}Local-{g.n}", "rdf:value", lit(r.get("bib_id") or r["folder_name"], ""))
+    if any(one(s, "b") == "ara" for _, s in fields(r, "040")):
+        g.add(a, "bf:descriptionLanguage", LOC + "languages/ara")
+    for _, s in fields(r, "035"):                                    # its number in the library's older system
+        if m := re.fullmatch(r"\((\w+)\)\s*(\S+)", (one(s, "a") or "").strip()):
+            x = g.node(a, "bf:identifiedBy", "Local")
+            g.add(x, "rdf:value", lit(m[2], ""))
+            g.node(x, "bf:source", "Source", m[1])
     s = next((s for _, s in fields(r, "040")), [])
     if one(s, "a") == "IQ-KaCCS":                                    # the shrine's cataloguing centre has its own entry in Washington
         g.add(a, "bf:assigner", LOC + "organizations/iqkaccs")
