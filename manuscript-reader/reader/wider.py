@@ -169,14 +169,16 @@ def apply(key, rec=None):
     from PIL import Image
     from . import two
     from .core import open_page
-    from .harvest import PAGES, page_crops
+    from . import here
+    from .harvest import PAGES, page_crops, pictures
     from .mend import corrected
     from .pack import small
     from .teach import write_page
+    pictures(key)                                                    # a page that comes without them is cut first: that moves every line's place in the file
     d = json.loads((PAGES / f"{key}.json").read_text(encoding="utf-8"))
     if d.get("wider") or key in corrected():                         # a corrected line was typed for the picture as it is
         return 0
-    im = open_page(d["path"])
+    im = open_page(here(d["path"]))
     if list(im.size) != list(d["size"]):
         return 0
     new, crops = {}, page_crops(key)[2]
