@@ -228,8 +228,17 @@ def look(lines):
         t = (l.get("fixed") or l["text"] or "").split()
         W += [(w, l["n"]) for w in t if skeleton(w)]
     words = [w[0] for w in W]
+    from . import hadith
+    V, S = verses(words), []
+    if hadith.ready():                                              # a verse stands in the hadith books too: the Quran comes first
+        for x in hadith.look(words):
+            inside = sum(max(0, min(x["b"], v["b"]) - max(x["a"], v["a"]) + 1) for v in V)
+            size = x["b"] - x["a"] + 1
+            if inside < .5 * size and (size > 60 or sum(v["b"] - v["a"] + 1 for v in verses(x["text"].split())) < .5 * len(x["text"].split())):
+                S.append(x)
     spot = lambda x: dict(lines=sorted({w[1] for w in W[x["a"]:x["b"] + 1]}, key=[w[1] for w in W].index), said=" ".join(words[x["a"]:x["b"] + 1]))
-    return dict(verses=[dict({k: v for k, v in x.items() if k not in "kl"}, **spot(x)) for x in verses(words)],
+    return dict(verses=[dict({k: v for k, v in x.items() if k not in "kl"}, **spot(x)) for x in V],
+                sayings=[dict(x, **spot(x)) for x in S],
                 dates=[dict(x, **spot(x)) for x in dates(words)],
                 notes=[dict(x, **spot(x)) for x in formulas(words)])
 
@@ -237,7 +246,17 @@ def look(lines):
 def store():
     c = sqlite3.connect(DB, timeout=30)
     c.execute("create table if not exists page(page text primary key, stamp text, verses int, dates int, notes int, found text) without rowid")
+    if "sayings" not in [r[1] for r in c.execute("pragma table_info(page)")]:
+        c.execute("alter table page add column sayings int default 0")
+        c.commit()
     return c
+
+
+LOOK = "2|"                                                         # raised when the finders learn something new, so every page is looked at again
+
+
+def keep(page, model, f):
+    return page, LOOK + model, len(f["verses"]), len(f["dates"]), len(f["notes"]), json.dumps(f, ensure_ascii=False), len(f["sayings"])
 
 
 def main():
@@ -245,10 +264,10 @@ def main():
     from . import index
     c, r, t0, n = store(), index.connect(), time.time(), 0
     have = dict(c.execute("select page,stamp from page"))
-    todo, rows = [(p, m) for p, m in r.execute("select page,model from page").fetchall() if have.get(p) != m], []
+    todo, rows = [(p, m) for p, m in r.execute("select page,model from page").fetchall() if have.get(p) != LOOK + m], []
 
     def put():                                                      # all at once and quickly, so the app never waits for the file
-        c.executemany("insert or replace into page values(?,?,?,?,?,?)", rows)
+        c.executemany("insert or replace into page(page,stamp,verses,dates,notes,found,sayings) values(?,?,?,?,?,?,?)", rows)
         c.commit()
         rows.clear()
     for p, m in todo:
@@ -258,14 +277,14 @@ def main():
         except (OSError, ValueError):
             continue
         f = look(L)
-        rows.append((p, m, len(f["verses"]), len(f["dates"]), len(f["notes"]), json.dumps(f, ensure_ascii=False)))
+        rows.append(keep(p, m, f))
         n += 1
         if n % 200 == 0:
             put()
             print(n, "of", len(todo), f"{time.time() - t0:.0f}s", flush=True)
     put()
     print("pages", n, "with verses", c.execute("select count(*) from page where verses>0").fetchone()[0], "with dates", c.execute("select count(*) from page where dates>0").fetchone()[0],
-          "with notes", c.execute("select count(*) from page where notes>0").fetchone()[0], f"{time.time() - t0:.0f}s")
+          "with hadith", c.execute("select count(*) from page where sayings>0").fetchone()[0], "with notes", c.execute("select count(*) from page where notes>0").fetchone()[0], f"{time.time() - t0:.0f}s")
 
 
 def _order(p):

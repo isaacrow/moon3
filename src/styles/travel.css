@@ -1,0 +1,22 @@
+/*
+ * Moving between Moon's screens, and between Moon and the public catalogue: the OPAC's own movement between a book and
+ * its author (src/opac/opac.css; keep the two alike). The old page blurs away, the new one rises into focus, and Moon's
+ * logo glides to its place on the next page as a book's cover does there. Within Moon: src/app/utils/morph.ts.
+ * From one page to the other: public/arrive.js.
+ */
+[data-moon-logo] { view-transition-name: moon-logo; }
+[data-moon-bar] { view-transition-name: topbar; }
+
+::view-transition-old(root) { animation: travel-out .24s ease-in both; }
+::view-transition-new(root) { animation: travel-in .46s cubic-bezier(0.2, 0.8, 0.2, 1) .06s both; }
+::view-transition-group(*) { animation-duration: .5s; animation-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1); }
+::view-transition-group(nav-pill) { animation-duration: .42s; animation-timing-function: cubic-bezier(0.34, 1.4, 0.5, 1); }
+.moon-bar-stays::view-transition-old(topbar), .moon-bar-stays::view-transition-new(topbar) { animation: none; mix-blend-mode: normal; }
+::view-transition-old(*):only-child, ::view-transition-new(*):only-child { animation-duration: .3s; }
+::view-transition-group(moon-logo) { z-index: 2; }
+::view-transition-old(moon-logo), ::view-transition-new(moon-logo) { width: 100%; height: 100%; object-fit: contain; }
+@keyframes travel-out { to { opacity: 0; transform: translateY(-8px) scale(.99); filter: blur(6px); } }
+@keyframes travel-in { from { opacity: 0; transform: translateY(18px); filter: blur(8px); } }
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}

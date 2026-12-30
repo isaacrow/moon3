@@ -100,6 +100,9 @@ import { RecordCoverPanel } from "./RecordCoverPanel";
 import { CopiesPanel } from "./CopiesPanel";
 import { RomanizePanel } from "./RomanizePanel";
 import { MajmuPanel } from "./MajmuPanel";
+import { RecordPagesPanel } from "./reader/ReaderInMoon";
+import { readerLinkOf, type ReaderLink } from "../utils/manuscriptReader";
+import { recordClues } from "../../services/readerRecord";
 import { SubjectFinderPanel } from "./SubjectFinderPanel";
 import { MaqamPanel, isMusic } from "./MaqamPanel";
 import { SIMPLE_FIELDS, readSimpleMode, writeSimpleMode, isPractice, keepPractice } from "../utils/editorModes";
@@ -300,6 +303,8 @@ export default function WolfMoon({
     } catch { /* private window */ }
     return "editor";
   });
+  // The manuscript reader's page of this record, when it has one.
+  const [readerLink, setReaderLink] = useState<ReaderLink | null>(() => readerLinkOf(initialRecord));
   const [coverUrl, setCoverUrl] = useState<string | undefined>((initialRecord?.metadata as any)?.coverUrl);
   // A cover picked on a new record before its first save; uploaded by handleSave once it has an id.
   const [pendingCover, setPendingCover] = useState<File | null>(null);
@@ -428,7 +433,7 @@ export default function WolfMoon({
             copies: copies.map((c) => copyToNode(c, uriSet.instance)),
             expression: enableExpression ? graphStore.getNode(uriSet.expression) || undefined : undefined,
             adminMetadata: graphStore.getNode(uriSet.admin) || undefined,
-            metadata: { storageId: storageIdRef.current, recordId, uriSet, marcSource, createdAt: initialRecord?.metadata?.createdAt } as any,
+            metadata: { storageId: storageIdRef.current, recordId, uriSet, marcSource, ...(readerLink ? { manuscriptReader: readerLink } : {}), ...((initialRecord?.metadata as any)?.pdfLibrary ? { pdfLibrary: (initialRecord?.metadata as any).pdfLibrary } : {}), createdAt: initialRecord?.metadata?.createdAt } as any,
           },
           title: recordTitle,
           savedAt: new Date().toISOString(),
@@ -1328,6 +1333,7 @@ export default function WolfMoon({
           catalogingInterface: "Wolf Moon",
           resourceType: `Wolf Moon (${template.name})`,
           templateId: selectedTemplate, recordId, uriSet, license: licence, marcSource,
+          ...(readerLink ? { manuscriptReader: readerLink } : {}), ...((initialRecord?.metadata as any)?.pdfLibrary ? { pdfLibrary: (initialRecord?.metadata as any).pdfLibrary } : {}),
           // The kind of material chosen when the record was started (kept through later saves).
           ...(materialChoice || ((initialRecord?.metadata as any)?.materialType ? {
             materialType: (initialRecord?.metadata as any).materialType,
@@ -1669,7 +1675,7 @@ export default function WolfMoon({
             )}
             <div className="flex items-center gap-2 shrink-0">
               <div className="relative flex items-center justify-center">
-                <img src={moonLogoWhite} alt="Moon Logo" className="h-7 w-auto object-contain drop-shadow-lg" />
+                <img src={moonLogoWhite} alt="Moon Logo" data-moon-logo className="h-7 w-auto object-contain drop-shadow-lg" />
               </div>
               <h1 className="text-base font-black tracking-tight flex items-center gap-1.5 text-white">
                 <span>MOON</span>
@@ -2102,6 +2108,12 @@ export default function WolfMoon({
             <div>
               <MajmuPanel work={workData} language={language} onChange={(w) => { setWorkData(w); setSaveStatus("unsaved"); }} />
             </div>
+            {(readerLink || selectedTemplate === "manuscript") && (
+              <div>
+                <RecordPagesPanel work={workData} link={readerLink?.key || ""} {...recordClues(workData, instanceData, graphStore.getNode(uriSet.item))} language={language}
+                  onChange={(w) => { setWorkData(w); setSaveStatus("unsaved"); }} onLink={(key, call) => { setReaderLink({ key, call }); setSaveStatus("unsaved"); }} />
+              </div>
+            )}
             <div>
               <SubjectFinderPanel work={workData} instance={instanceData} recordId={storageId} language={language}
                 onAdd={(subject) => { setWorkData((prev: any) => ({ ...prev, "bf:subject": [...(Array.isArray(prev["bf:subject"]) ? prev["bf:subject"] : prev["bf:subject"] ? [prev["bf:subject"]] : []), subject] })); setSaveStatus("unsaved"); }} />

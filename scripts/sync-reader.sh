@@ -4,7 +4,7 @@
 set -e
 from="$1"; to="$(cd "$(dirname "$0")/.." && pwd)/manuscript-reader"
 [ -f "$from/reader/server.py" ] || { echo "No reader in $from"; exit 1; }
-for d in app reader tools tests; do rm -rf "$to/$d"; cp -r "$from/$d" "$to/$d"; done
+for d in app reader tools tests cloud; do rm -rf "$to/$d"; cp -r "$from/$d" "$to/$d"; done
 cp "$from"/*.bat "$to"/
 rm -rf "$to/app/art" "$to/app/paper"                                   # cut from the collection: tools/art.py makes them
 find "$to" -name __pycache__ -type d -prune -exec rm -rf {} +

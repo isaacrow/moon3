@@ -1,0 +1,21 @@
+/* A program of its own (the manuscript reader, the PDF library) on Moon's whole screen, in its own design. See AppStage.tsx and morph.ts. */
+.moon-stage { position: fixed; inset: 0; z-index: 200; background: #e9ebef; overflow: hidden; }
+.moon-stage[hidden] { display: block; visibility: hidden; pointer-events: none; }
+.moon-stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; opacity: 0; transition: opacity .45s ease; }
+.moon-stage.ready iframe { opacity: 1; }
+.moon-stage-cover { position: absolute; inset: 0; display: grid; place-items: center; transition: opacity .45s ease, visibility 0s .45s; }
+.moon-stage-cover > img { width: min(200px, 44vw); animation: moon-breathe 2.4s ease-in-out infinite; }
+.moon-stage.ready .moon-stage-cover { opacity: 0; visibility: hidden; }
+.moon-stage-bar { position: absolute; bottom: 16px; inset-inline-start: 16px; display: flex; flex-wrap: wrap; max-width: calc(100% - 32px); white-space: nowrap; gap: 8px; opacity: .82; transition: opacity .2s; }
+.moon-stage-bar:hover, .moon-stage-bar:focus-within { opacity: 1; }
+@keyframes moon-breathe { 50% { transform: scale(1.05); opacity: .72; } }
+/* The screen the program was opened from waits behind it, as it was. */
+.moon-under { display: contents; }
+.moon-under.waiting { visibility: hidden; }
+.moon-under.waiting [data-moon-bar] { view-transition-name: none; }      /* it leaves with its screen */
+html:has(.moon-stage:not([hidden])) { overflow: hidden; }
+
+@media (prefers-reduced-motion: reduce) {
+  .moon-stage iframe, .moon-stage-cover { transition: none; }
+  .moon-stage-cover > img { animation: none; }
+}

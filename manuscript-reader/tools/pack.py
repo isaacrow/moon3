@@ -49,9 +49,10 @@ def plan(books=True, own_model=True):
     out.extend((f, f.name) for f in R.iterdir() if f.is_file() and f.suffix in (".bat", ".md", ".txt"))
     for at, dirs, files in os.walk(R / "data"):
         dirs[:] = [d for d in dirs if d not in SKIP]
-        out.extend((Path(at) / f, (Path(at) / f).relative_to(R)) for f in files if not f.endswith(("-wal", "-shm", ".db", ".tmp")) and f not in ("outside.json", "tunnel.yml"))
+        out.extend((Path(at) / f, (Path(at) / f).relative_to(R)) for f in files if not f.endswith(("-wal", "-shm", ".db", ".tmp")) and f not in ("outside.json", "tunnel.yml", "cloud.key"))
     out.extend((f, f.relative_to(R)) for f in (R / "data").glob("*.db"))
     tree(R / "models", "models", SKIP | {"ollama"})
+    out[:] = [x for x in out if ".resume" not in x[0].name]           # half-way saves of the training
     tree(R / "cache/hf", "cache/hf")
     tree(R / "cache/torch", "cache/torch")
     base = base_python()

@@ -156,6 +156,8 @@ def main():
     ap.add_argument("--keep-every", type=float, default=3, help="minutes between saves that a cut-off run goes on from")
     ap.add_argument("--out", default=None, help="where to keep the best model of this run")
     ap.add_argument("--pseudo-share", type=float, default=.3, help="share of machine-read lines, when there are any")
+    ap.add_argument("--letters", action="store_true", help="lines with the letters it mixes up get more turns (data/confused.json)")
+    ap.add_argument("--rest", type=float, default=0, help="rest after every step, as a share of the time it took: keeps the computer cool")
     a = ap.parse_args()
     out = Path(a.out) if a.out else BEST_MODEL.with_name("big.pt") if a.big else BEST_MODEL
     random.seed(0), torch.manual_seed(0)
@@ -239,29 +241,37 @@ def main():
             half.replace(half.with_suffix(".resume2"))
         t.replace(half)
 
+    turns = None
+    if a.letters:
+        from .confused import rates, weight
+        r_ = rates()
+        turns = [weight(r["t"], r_) for r in flat]
+        print("extra turns for hard letters:", len(r_), "letters known", flush=True)
+    some = lambda pool, k: random.choices(pool, weights=[turns[i] for i in pool] if turns else None, k=k)
+
     def endless():
         """Rounds of 6,000 lines, a fixed share of them yours."""
         while True:
             n, pick = 6000, []
             if own:
                 pool = [i for s in own for i in pools[s] for _ in range(4 if s == "corrections" else flat[i].get("k", 1) + (flat[i].get("script") in ("nastaliq", "ruqah", "thuluth")))]
-                pick += random.choices(pool, k=int(n * (a.mine_share if pub else 1)))
+                pick += some(pool, int(n * (a.mine_share if pub else 1)))
             left = n - len(pick)
             if "pseudo" in pools:
                 pick += random.choices(pools["pseudo"], k=int(n * a.pseudo_share))
                 left -= int(n * a.pseudo_share)
             size = {s: len(pools[s]) ** .5 for s in pub}
             for s in pub:
-                pick += random.choices(pools[s], k=int(left * size[s] / sum(size.values())))
+                pick += some(pools[s], int(left * size[s] / sum(size.values())))
             yield from batches(flat, a.budget, pick)
 
-    dl = DataLoader(ds, batch_sampler=endless(), collate_fn=collate, num_workers=5, pin_memory=True, prefetch_factor=4)
+    dl = DataLoader(ds, batch_sampler=endless(), collate_fn=collate, num_workers=2, pin_memory=True, prefetch_factor=4)          # five helpers ran Windows out of memory
     for x, ws, y, yl, _ in dl:
         if spent is not None:                           # the clock starts when data flows
             t0, last, kept, spent = time.time() - spent, time.time(), time.time(), None
         away = quiet.aside(rec.net.nn, opt, (ema,)) if step % 4 == 0 else 0
         t0, last, kept = t0 + away, last + away, kept + away
-        el = time.time() - t0
+        el, begun = time.time() - t0, time.time()
         if el > end:
             break
         lr = a.lr * min(1, (step + 1) / 300) * (.03 + .97 * .5 * (1 + math.cos(math.pi * min(1, el / end))))
@@ -288,6 +298,11 @@ def main():
                     ema[k].lerp_(v, 1 - d)
                 else:
                     ema[k].copy_(v)
+        if a.rest:
+            torch.cuda.synchronize()
+            nap = min(2., a.rest * (time.time() - begun))
+            time.sleep(nap)
+            t0 += nap                                       # resting is not learning time
         if time.time() - last > a.eval_every * 60:
             best, bestscore = check(rec, ema, val, best, bestscore, out, hist, t0, step, losses, run)
             last, losses = time.time(), []

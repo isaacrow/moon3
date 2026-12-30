@@ -6,12 +6,19 @@ usage: python tools/detached.py start <name> "reader.harvest label" "reader.trai
 import json, os, subprocess, sys, time
 from pathlib import Path
 R = Path(__file__).resolve().parent.parent
-PY = next(p for p in (R / "python/python.exe", R / "venv/Scripts/python.exe") if p.exists())      # the folder's own Python works on any PC
+WINDOWS = sys.platform == "win32"
+QUIET = subprocess.CREATE_NO_WINDOW if WINDOWS else 0
+PY = next(p for p in (R / "python/python.exe", R / "venv/Scripts/python.exe", Path(sys.executable)) if p.exists())      # the folder's own Python works on any PC
 cmd, name = sys.argv[1], (sys.argv + [""])[2]
 state = R / "runs" / f"{name}.state.json"
 
 
 def alive(pid):
+    if not WINDOWS:
+        try:
+            return "python" in Path(f"/proc/{int(pid or 0)}/cmdline").read_text()
+        except OSError:
+            return False
     import ctypes
     k, c = ctypes.windll.kernel32, ctypes.c_ulong()
     h = k.OpenProcess(0x1000, False, int(pid or 0))
@@ -41,7 +48,7 @@ def watch():
         f.replace(f.with_suffix(".old.csv"))
     while True:
         r = subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu,power.draw,utilization.gpu,memory.used", "--format=csv,noheader,nounits"],
-                           capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW).stdout.strip()
+                           capture_output=True, text=True, creationflags=QUIET).stdout.strip()
         with open(f, "a") as h:
             h.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}, {name}, {r}\n")
             h.flush()
@@ -63,6 +70,10 @@ if cmd == "resume":
 elif cmd == "start":
     if state.exists() and alive(json.loads(state.read_text())["me"]):
         sys.exit(f"{name} is already running")
+    if not WINDOWS:
+        p = subprocess.Popen([str(PY), "-X", "utf8", str(R / "tools/detached.py"), "work", name, *sys.argv[3:]], cwd=R, start_new_session=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        sys.exit(print("pid", p.pid))
     import base64
     line = subprocess.list2cmdline([str(PY), "-X", "utf8", str(R / "tools/detached.py"), "work", name, *sys.argv[3:]])
     ps = ("$s=([wmiclass]'Win32_ProcessStartup').CreateInstance();$s.ShowWindow=0;"
@@ -74,7 +85,8 @@ elif cmd == "work":
     say = lambda t: log.write(f"### {time.strftime('%H:%M:%S')} {t}\n")
     import ctypes, threading
     threading.Thread(target=watch, daemon=True).start()
-    ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)      # the PC stays awake until this job ends
+    if WINDOWS:
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)      # the PC stays awake until this job ends
     for i, step in enumerate(sys.argv[3:], 1):
         say(f"step {i}: {step}")
         if step.startswith("wait:"):                                # another job must finish well first
@@ -88,7 +100,7 @@ elif cmd == "work":
                 sys.exit(1)
             continue
         p = subprocess.Popen([str(PY), "-X", "utf8", "-u", "-W", "ignore", "-m", *step.split()], cwd=R, stdout=log, stderr=log, env=dict(os.environ, READER_BACKGROUND="1"),
-                             creationflags=subprocess.CREATE_NO_WINDOW)
+                             creationflags=QUIET)
         put(me=os.getpid(), step=step, pid=p.pid, left=sys.argv[2 + i:])
         if p.wait() in (0x40010004, 0xC000013A, 0xC0000142):            # Windows is closing: not a failure, the list stays and the next start goes on
             say(f"cut off by a shutdown: {step}")
@@ -102,5 +114,8 @@ elif cmd == "work":
 elif cmd == "stop":
     s = json.loads(state.read_text())
     for pid in filter(None, (s["me"], s["pid"])):
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)])
+        if WINDOWS:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)])
+        elif alive(pid):
+            os.kill(pid, 15)
     state.unlink(missing_ok=True)

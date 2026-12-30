@@ -3,7 +3,7 @@
 Red ink is found by colour. Stamps: every compact patch of marks is a candidate, and a small
 classifier trained on hand-labelled examples (data/objects) decides.
 """
-from . import ROOT
+from . import ROOT, calm
 import numpy as np
 from scipy import ndimage as nd
 
@@ -199,12 +199,6 @@ def _job(a):
         return key, None, f"{type(e).__name__}: {e}"
 
 
-def _calm():
-    """Leave the processor to whoever needs it more."""
-    import ctypes
-    ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x4000)
-
-
 def scan(workers):
     import json
     import time
@@ -217,7 +211,7 @@ def scan(workers):
     todo = [j for j in todo if j[0] not in done and (PAGES / f"{j[0]}.json").exists()]
     print(len(todo), "pages to look at", flush=True)
     bad = 0
-    with ProcessPoolExecutor(workers, initializer=_calm) as ex:
+    with ProcessPoolExecutor(workers, initializer=calm) as ex:
         for n, (k, o, e) in enumerate(ex.map(_job, todo, chunksize=4), 1):
             if e:
                 bad += 1

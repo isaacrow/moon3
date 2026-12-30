@@ -10,7 +10,7 @@ import { motion } from 'motion/react';
 import {
   ShoppingCart, BookMarked, Repeat, Search, FilePlus, FileCode, Library, Users, UserSearch, History,
   Building2, Receipt, FileText, Newspaper, PackageCheck, Database, IdCard, ArrowLeftRight, CalendarClock,
-  Coins, Globe, ClipboardCheck, BarChart3, GraduationCap, Gauge, ChevronDown, ExternalLink, ListFilter, Link2, ShieldCheck, ScanSearch,
+  Coins, Globe, ClipboardCheck, BarChart3, GraduationCap, Gauge, ChevronDown, ExternalLink, ListFilter, Link2, ShieldCheck, ScanSearch, ScanText, BookOpen,
 } from 'lucide-react';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger,
@@ -208,6 +208,8 @@ export const SECTIONS: Section[] = [
       { id: 'records', icon: Library, ar: 'كل التسجيلات', en: 'All records', arNote: 'تعديل التسجيلات الببليوجرافية ومراجعتها', enNote: 'Edit and review bibliographic records', action: { kind: 'view', view: 'all-records' }, stat: 'records' },
       { id: 'review', icon: ClipboardCheck, ar: 'بانتظار المراجعة', en: 'Waiting for review', arNote: 'التسجيلات المرسلة للمراجعة والمعادة للتعديل، في لوحة التحكم', enNote: 'Records sent for review or returned for changes, on the dashboard', action: { kind: 'view', view: 'dashboard' }, stat: 'pendingReview' },
       { id: 'search', icon: Search, ar: 'البحث في التسجيلات', en: 'Search records', arNote: 'البحث في كل التسجيلات، المنشورة والمسودات', enNote: 'Search all records, published and drafts', action: { kind: 'view', view: 'search' } },
+      { id: 'reader', icon: ScanText, ar: 'قارئ المخطوطات', en: 'Manuscript reader', arNote: 'اقرأ صور المخطوطات وحللها وافتحها تسجيلات، مع مؤشر ذكي يشرح الصفحة', enNote: 'Read manuscript photos, analyse them and open them as records, with a smart cursor that explains the page', action: { kind: 'view', view: 'reader' }, adminOnly: true },
+      { id: 'pdf-library', icon: BookOpen, ar: 'مكتبة الكتب', en: 'PDF library', arNote: 'ابحث في كتبك المصورة واسألها، وانظر الصفحة التي جاء منها الجواب', enNote: 'Search your PDF books, ask them, and see the page each answer came from', action: { kind: 'view', view: 'pdf-library' }, adminOnly: true },
       { id: 'authorities', icon: Users, ar: 'الملف الاستنادي', en: 'Authority file', arNote: 'الأسماء والموضوعات والأماكن، وإنشاء تسجيلات استنادية', enNote: 'Names, subjects and places; new authority records', action: { kind: 'view', view: 'entities' }, stat: 'entities' },
       { id: 'lc-works', icon: Link2, ar: 'ربط الأعمال بمكتبة الكونغرس', en: 'Link works to LC', arNote: 'روابط مقترحة إلى أعمال LC ومجمّعاتها، يقرّها مفهرس', enNote: 'Suggested links to LC Works and Hubs, each accepted by a cataloguer', action: { kind: 'view', view: 'lc-works' } },
       { id: 'quality', icon: ScanSearch, ar: 'فحص الجودة', en: 'Quality checks', arNote: 'روابط مكسورة وتسجيلات وكيانات مكررة على الأرجح، مع السبب', enNote: 'Broken links, likely duplicate records and entities, with the reason', action: { kind: 'view', view: 'quality' } },
@@ -286,13 +288,12 @@ export function SectionMenus({ isAr, isDark, isSuperAdmin, current, onOpenSectio
           <DropdownMenu key={s.id}>
             <DropdownMenuTrigger asChild>
               <button
-                className="flex items-center gap-1.5 py-1.5 px-2.5 rounded-full text-xs font-bold cursor-pointer transition-colors"
-                style={{
-                  color: isDark ? '#ffffff' : '#0f172a',
-                  background: active ? (isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.08)') : 'transparent',
-                }}
+                className="relative isolate flex items-center gap-1.5 py-1.5 px-2.5 rounded-full text-xs font-bold cursor-pointer transition-colors"
+                style={{ color: isDark ? '#ffffff' : '#0f172a' }}
+                aria-current={active ? 'true' : undefined}
                 title={isAr ? s.ar : s.en}
               >
+                {active && <span aria-hidden="true" data-morph="nav-pill" className="absolute inset-0 -z-10 rounded-full" style={{ background: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.08)' }} />}
                 <Icon className="h-3.5 w-3.5" />
                 <span className="hidden xl:inline">{isAr ? s.ar : s.en}</span>
                 <ChevronDown className="h-3 w-3 opacity-60" />
@@ -350,7 +351,7 @@ export function SectionPage({ section, isAr, isSuperAdmin, onRun, children }: {
   return (
     <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8" dir={isAr ? 'rtl' : 'ltr'}>
       <header className="mb-6 flex items-center gap-3">
-        <span className="p-3" style={glass}><Icon className="h-6 w-6 text-slate-800" /></span>
+        <span className="p-3" style={glass}><Icon className="h-6 w-6 text-slate-800" data-morph={`section-${section.id}`} /></span>
         <div>
           <h1 className="text-2xl font-black text-slate-900">{isAr ? section.ar : section.en}</h1>
           <p className="text-sm text-slate-600">{isAr ? section.arNote : section.enNote}</p>
@@ -364,6 +365,7 @@ export function SectionPage({ section, isAr, isSuperAdmin, onRun, children }: {
           return (
             <li key={t.id}>
               <motion.button
+                data-app={t.id}
                 whileHover={soon ? undefined : { y: -2 }}
                 onClick={() => !soon && onRun(t)}
                 disabled={soon}
@@ -407,11 +409,12 @@ export function SectionCards({ isAr, onOpenSection }: { isAr: boolean; onOpenSec
           <motion.button
             key={s.id}
             whileHover={{ y: -2 }}
+            whileTap={{ scale: 0.98 }}
             onClick={() => onOpenSection(s.id)}
             className="text-start p-4 flex flex-col gap-1.5 cursor-pointer"
             style={{ background: 'rgba(255,255,255,0.6)', borderRadius: 16, backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)', border: '1px solid rgba(255,255,255,0.9)' }}
           >
-            <span className="flex items-center gap-2 font-bold text-slate-900"><Icon className="h-5 w-5 text-slate-700" />{isAr ? s.ar : s.en}</span>
+            <span className="flex items-center gap-2 font-bold text-slate-900"><Icon className="h-5 w-5 text-slate-700" data-morph={`section-${s.id}`} />{isAr ? s.ar : s.en}</span>
             <span className="text-xs text-slate-600">{line || (isAr ? s.arNote : s.enNote)}</span>
           </motion.button>
         );

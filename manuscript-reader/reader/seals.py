@@ -36,8 +36,8 @@ def ink(im, box, k, turn):
 
 def _job(j):
     from .core import open_page
-    from .objects import _calm
-    _calm()
+    from . import calm
+    calm()
     path, width, boxes = j
     im = open_page(path)
     return [[ink(im, b, im.width / width, t) for t in TURNS] for b in boxes]

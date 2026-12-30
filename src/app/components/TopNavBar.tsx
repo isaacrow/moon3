@@ -4,6 +4,7 @@ import { UserAvatar } from './UserAvatar';
 import { uploadAvatar, removeAvatar } from '../utils/avatars';
 import { moonFetch } from '../utils/moonApi';
 import { useTranslation } from 'react-i18next';
+import { morph } from '../utils/morph';
 import { motion } from 'motion/react';
 import { useAuth, type AccountRole } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -182,6 +183,7 @@ export function TopNavBar({
     <>
       <div
         className="sticky top-3 z-50 w-full max-w-7xl mx-auto px-4 sm:px-6 transition-all duration-300"
+        data-moon-bar
       >
         <div
           className="liquid-glass-dock w-full justify-between px-5 py-2.5 rounded-full"
@@ -217,6 +219,7 @@ export function TopNavBar({
                 <img
                   src={moonLogo}
                   alt="Moon Logo"
+                  data-moon-logo
                   className="relative h-8 w-auto object-contain drop-shadow-[0_2px_8px_rgba(255,255,255,0.4)]"
                 />
               </div>
@@ -425,7 +428,7 @@ export function TopNavBar({
                 </DropdownMenuItem>
                 <DropdownMenuSeparator style={{ background: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)' }} />
                 <DropdownMenuItem
-                  onClick={logout}
+                  onClick={() => morph(logout)}
                   className="cursor-pointer"
                   style={{ color: '#f87171' }}
                 >

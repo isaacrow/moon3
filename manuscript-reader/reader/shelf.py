@@ -5,7 +5,7 @@ python -m reader.shelf index      cut everything (books, manuscripts, catalogue)
 
 The PDF project's folder is only read. Its files stay where they are.
 """
-from . import DOCS, ROOT, here
+from . import DOCS, ROOT, calm, here
 import argparse
 import collections
 import json
@@ -113,9 +113,8 @@ def word_order(lines):
 def hidden(a):
     """The text a PDF carries inside: page -> (lines, boxes), where it is real text."""
     i, path, pages = a
-    import ctypes
     import pypdfium2
-    ctypes.windll.kernel32.SetPriorityClass(ctypes.c_void_p(-1), 0x4000)    # the PC stays usable
+    calm()
     V, out = _vocab(), []
     try:
         d = pypdfium2.PdfDocument(path)

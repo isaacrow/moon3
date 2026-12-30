@@ -1,0 +1,15 @@
+edge-tts==7.4.2
+kraken==7.3
+lxml==6.2.1
+numba==0.68.1
+numpy==2.4.6
+onnxruntime==1.32.0
+pillow==13.0.0
+pyarrow==27.0.0
+pypdf==7.4.2
+pypdfium2==5.16.0
+requests==2.34.2
+scikit-image==0.26.0
+scikit-learn==1.7.2
+scipy==1.16.3
+shapely==2.1.2

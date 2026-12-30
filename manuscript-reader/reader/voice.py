@@ -180,7 +180,7 @@ def talk(topic, facts, lang, gpu=True):
     if not gpu:
         o["num_gpu"] = 0
     try:
-        r = requests.post(ask.OLLAMA + "/api/chat", stream=True, timeout=600, json=dict(model=ask.MODEL, format=shape, options=o, keep_alive="100s", messages=[
+        r = requests.post(ask.OLLAMA + "/api/chat", stream=True, timeout=600, json=dict(model=ask.MODEL, format=shape, options=o, keep_alive=ask.KEEP, messages=[
             dict(role="system", content=RULES[lang].format(n=n)), dict(role="user", content=SHOW[lang][0]),
             dict(role="assistant", content=json.dumps([dict(speaker=a, text=b) for a, b in SHOW[lang][1]], ensure_ascii=False)), dict(role="user", content=ask_)]))
         r.raise_for_status()
