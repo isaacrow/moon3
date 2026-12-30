@@ -399,6 +399,28 @@ def state():
                 pair=f"https://t.me/{d['bot']}?start={_run['code']}" if d.get("bot") and d.get("owner") is None else None)
 
 
+def used(every=20):
+    """On a rented machine: somebody is using the reader. An hour without this and the machine stops itself (cloud/idle.sh)."""
+    if CLOUD and time.time() - _run.get("used", 0) > every:
+        _run["used"] = time.time()
+        try:
+            (ROOT / "runs").mkdir(exist_ok=True)
+            (ROOT / "runs/used").touch()
+        except OSError as e:
+            print("used:", e, flush=True)
+
+
+def busy():
+    """Files that are still being read count as use, with nobody watching."""
+    while True:
+        try:
+            if any(j["state"] not in ("done", "failed", "stopped") for j in _hands["show"]()):
+                used()
+        except Exception as e:                                      # the count goes on whatever one look runs into
+            print("busy:", e, flush=True)
+        time.sleep(60)
+
+
 CLOSED = ("/api/share", "/api/name", "/api/start", "/api/stopjob", "/api/night", "/api/way")      # settings are changed at the computer itself
 
 

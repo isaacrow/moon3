@@ -26,23 +26,23 @@
 /* A screen or a panel that has just opened. */
 .moon-enter { animation: moon-rise 0.42s var(--moon-ease) backwards; }
 
-/* Lists and grids: each child comes in a little after the one before (the first 16; the rest with the 16th). */
-.moon-stagger > * { animation: moon-rise 0.4s var(--moon-ease) backwards; }
-.moon-stagger > *:nth-child(2) { animation-delay: 30ms; }
-.moon-stagger > *:nth-child(3) { animation-delay: 60ms; }
-.moon-stagger > *:nth-child(4) { animation-delay: 90ms; }
-.moon-stagger > *:nth-child(5) { animation-delay: 120ms; }
-.moon-stagger > *:nth-child(6) { animation-delay: 150ms; }
-.moon-stagger > *:nth-child(7) { animation-delay: 180ms; }
-.moon-stagger > *:nth-child(8) { animation-delay: 210ms; }
-.moon-stagger > *:nth-child(9) { animation-delay: 240ms; }
-.moon-stagger > *:nth-child(10) { animation-delay: 270ms; }
-.moon-stagger > *:nth-child(11) { animation-delay: 300ms; }
-.moon-stagger > *:nth-child(12) { animation-delay: 330ms; }
-.moon-stagger > *:nth-child(13) { animation-delay: 360ms; }
-.moon-stagger > *:nth-child(14) { animation-delay: 390ms; }
-.moon-stagger > *:nth-child(15) { animation-delay: 420ms; }
-.moon-stagger > *:nth-child(n + 16) { animation-delay: 450ms; }
+/* Lists and grids: each child rises a little after the one before, as the cards of the public catalogue do (`.rise` in
+   src/opac/opac.css; the first 13, the rest with the 13th). `.moon-rise` with --i does the same for one card. */
+@keyframes moon-card { from { opacity: 0; transform: translateY(16px); } }
+.moon-stagger > *, .moon-rise { animation: moon-card 0.55s var(--moon-ease) backwards; animation-delay: calc(var(--i, 0) * 45ms + 120ms); }
+.moon-stagger > * { --i: 0; }
+.moon-stagger > *:nth-child(2) { --i: 1; }
+.moon-stagger > *:nth-child(3) { --i: 2; }
+.moon-stagger > *:nth-child(4) { --i: 3; }
+.moon-stagger > *:nth-child(5) { --i: 4; }
+.moon-stagger > *:nth-child(6) { --i: 5; }
+.moon-stagger > *:nth-child(7) { --i: 6; }
+.moon-stagger > *:nth-child(8) { --i: 7; }
+.moon-stagger > *:nth-child(9) { --i: 8; }
+.moon-stagger > *:nth-child(10) { --i: 9; }
+.moon-stagger > *:nth-child(11) { --i: 10; }
+.moon-stagger > *:nth-child(12) { --i: 11; }
+.moon-stagger > *:nth-child(n + 13) { --i: 12; }
 
 /* Menu items unfold one after another (the delay is set on each item). */
 .moon-menu-item { animation: moon-slide-in 0.28s var(--moon-ease) backwards; }

@@ -36,6 +36,7 @@ const OpacVisitsCard = React.lazy(() => import('./components/OpacVisitsCard').th
 const OpacInsightsCard = React.lazy(() => import('./components/OpacInsightsCard').then(m => ({ default: m.OpacInsightsCard })));
 const NewRecordChooser = React.lazy(() => import('./components/NewRecordChooser').then(m => ({ default: m.NewRecordChooser })));
 const EntitiesPage = React.lazy(() => import('./components/EntitiesPage').then(m => ({ default: m.EntitiesPage })));
+import { OnlineReader } from './components/OnlineReader';
 import { AppStage, stageLogo, type StageApp } from './components/AppStage';
 import { canMorph, morph, pictureOf } from './utils/morph';
 const ManuscriptsPage = React.lazy(() => import('./components/ManuscriptsPage').then(m => ({ default: m.ManuscriptsPage })));
@@ -43,9 +44,9 @@ const ManuscriptsPage = React.lazy(() => import('./components/ManuscriptsPage').
 // Moon Studio (Wolf Moon) is the one editor. The tools around it: dashboard, author finder, record
 // list, search and audit log. The public OPAC is served by main.tsx / opac.html.
 type ViewMode = 'dashboard' | 'wolf-moon' | 'author-finder' | 'all-records' | 'search' | 'activity-log' | 'entities'
-  | SectionId | 'new-record' | 'desk' | 'acq' | 'manuscripts' | 'reader' | 'pdf-library' | 'lists' | 'lc-works' | 'library-rules' | 'quality';
+  | SectionId | 'new-record' | 'desk' | 'acq' | 'manuscripts' | 'reader' | 'man' | 'pdf-library' | 'lists' | 'lc-works' | 'library-rules' | 'quality';
 const VIEW_MODES: ViewMode[] = ['dashboard', 'wolf-moon', 'author-finder', 'all-records', 'search', 'activity-log', 'entities', 'new-record',
-  'acquisitions', 'technical', 'circulation', 'catalogue', 'desk', 'acq', 'manuscripts', 'reader', 'pdf-library', 'lists', 'lc-works', 'library-rules', 'quality'];
+  'acquisitions', 'technical', 'circulation', 'catalogue', 'desk', 'acq', 'manuscripts', 'reader', 'man', 'pdf-library', 'lists', 'lc-works', 'library-rules', 'quality'];
 
 // Each screen has its own address, so a refresh or a shared link opens the same screen:
 // /dashboard/, /moon/ (Moon Studio), /records/, /search/, /authors/, /activity/, /entities/.
@@ -73,6 +74,8 @@ const VIEW_PATHS: Record<ViewMode, string> = {
   // Two programs of their own, each in its own design on the whole screen (AppStage.tsx).
   'reader': 'reader',
   'pdf-library': 'pdf-library',
+  // The same reader on its owner's rented machine, on or off (OnlineReader.tsx).
+  'man': 'man',
   // Lists of books, copies, loans, borrowers, orders and more (?tab=the kind of row).
   'lists': 'lists',
   // Technical services > Link works to LC (LC Works and Hubs, plan step A3).
@@ -102,8 +105,9 @@ function viewFromLocation(): ViewMode {
   return match || 'dashboard';
 }
 
-const STAGES: StageApp[] = ['reader', 'pdf-library'];
-const isStage = (v: ViewMode): v is StageApp => (STAGES as string[]).includes(v);
+type Stage = StageApp | 'man';
+const STAGES: Stage[] = ['reader', 'pdf-library', 'man'];
+const isStage = (v: ViewMode): v is Stage => (STAGES as string[]).includes(v);
 /** The manuscript named in the reader's address (/reader/?ms=…). */
 const manuscriptInUrl = () => new URLSearchParams(window.location.search).get('ms') || '';
 
@@ -147,7 +151,7 @@ function CatalogApp() {
 
   // Shows a screen and puts its address in the browser (Back/Forward and refresh follow it).
   // The programs opened so far stay open behind Moon. Going to one, or back, is a transformation of what was pressed.
-  const [stages, setStages] = useState<StageApp[]>(() => (isStage(viewMode) ? [viewMode] : []));
+  const [stages, setStages] = useState<Stage[]>(() => (isStage(viewMode) ? [viewMode] : []));
   const [manuscript, setManuscript] = useState(manuscriptInUrl);
   const viewRef = useRef(viewMode);
   viewRef.current = viewMode;
@@ -518,6 +522,7 @@ function CatalogApp() {
         'liquid-glass-spatial-canvas min-h-screen py-2'
       );
       break;
+    case 'man':
     case 'pdf-library':
     case 'reader':
       screen = null;                                                 // on the stage below
@@ -556,7 +561,7 @@ function CatalogApp() {
   return (
     <>
       <div className={`moon-under ${isStage(viewMode) ? 'waiting' : ''}`}><React.Suspense fallback={<ScreenLoading />}>{screen}</React.Suspense></div>
-      {stages.map((app) => (
+      {stages.map((app) => app === 'man' ? <OnlineReader key={app} isAr={isAr} shown={viewMode === app} onHome={leaveStage} /> : (
         <AppStage key={app} app={app} shown={viewMode === app} isAr={isAr} cataloger={user?.username} onHome={leaveStage}
           {...(app === 'reader' ? { at: manuscript, onAt: readerAt, onDraft: openDraft } : {})} />
       ))}

@@ -44,6 +44,7 @@ import { getClient, withActorStore } from "./db.tsx";
 import readerRoutes from "./readerRoutes.tsx";
 import oneAccountRoutes from "./oneAccountRoutes.tsx";
 import manuscriptsRoutes from "./manuscriptsRoutes.tsx";
+import onlineReaderRoutes from "./onlineReaderRoutes.tsx";
 import accountRoutes, { getSession, isAdminSession, canReview, isReviewer, SUPER_ADMIN_USERNAME, libraryOf } from "./accountRoutes.tsx";
 import { applyOwnership, withOwners, withoutOwners, blockedMessage } from "./protectedValues.tsx";
 import * as recordStore from "./recordStore.tsx";
@@ -5326,6 +5327,7 @@ app.route('/make-server-49c0e13c', lcWorksRoutes);
 app.route('/make-server-49c0e13c', readerRoutes);
 app.route('/make-server-49c0e13c', oneAccountRoutes);
 app.route('/make-server-49c0e13c', manuscriptsRoutes);
+app.route('/make-server-49c0e13c', onlineReaderRoutes);
 
 // ═══════════════════════════════════════════════════════════
 // 🌐 OPEN LINKED DATA — Content Negotiation & Public Endpoints

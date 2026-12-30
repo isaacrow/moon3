@@ -547,15 +547,11 @@ Each is a real edition from Open Library; its author is linked to Wikidata, LC a
             return (
               <div
                 key={index}
-                className="p-6 hover:scale-105 transition-all duration-500 group cursor-pointer"
+                className="moon-rise p-6 hover:scale-105 transition-all duration-500 group cursor-pointer"
                 style={{
                   ...GLASS_STYLE,
-                  animationName: 'fadeInUp',
-                  animationDuration: '0.6s',
-                  animationTimingFunction: 'ease-out',
-                  animationFillMode: 'forwards',
-                  animationDelay: `${index * 100}ms`
-                }}
+                  '--i': index,
+                } as React.CSSProperties}
               >
                 <div className="flex items-start justify-between mb-4">
                   <div
@@ -646,14 +642,9 @@ Each is a real edition from Open Library; its author is linked to Wikidata, LC a
                     }
                     onNavigate?.(action.action);
                   }}
-                  className="group relative overflow-hidden transition-all duration-700 hover:scale-[1.02] active:scale-[0.98] focus:outline-none cursor-pointer flex flex-col justify-between"
+                  className="moon-rise group relative overflow-hidden transition-all duration-700 hover:scale-[1.02] active:scale-[0.98] focus:outline-none cursor-pointer flex flex-col justify-between"
                   style={{
-                    animationName: 'fadeInUp',
-                    animationDuration: '0.6s',
-                    animationTimingFunction: 'cubic-bezier(0.34, 1.56, 0.64, 1)',
-                    animationFillMode: 'forwards',
-                    animationDelay: `${index * 120}ms`,
-                    opacity: 0,
+                    '--i': index,
                     minHeight: '280px',
                     borderRadius: '40px',
                     background: 'rgba(255, 255, 255, 0.28)',
@@ -661,7 +652,7 @@ Each is a real edition from Open Library; its author is linked to Wikidata, LC a
                     WebkitBackdropFilter: 'blur(36px) saturate(1.8) brightness(1.15) contrast(1.05)',
                     boxShadow: 'inset 0 0 0 1px rgba(255, 255, 255, 0.2), inset 1.5px 1.5px 0 rgba(255, 255, 255, 0.6), inset 0 0 12px rgba(255, 255, 255, 0.25), 0 8px 32px rgba(0, 0, 0, 0.12)',
                     border: '1.5px solid rgba(255, 255, 255, 0.85)',
-                  }}
+                  } as React.CSSProperties}
                 >
                   {/* Top section: badge & central logo */}
                   <div className="relative z-10 w-full flex-1 flex flex-col">
@@ -847,16 +838,15 @@ Each is a real edition from Open Library; its author is linked to Wikidata, LC a
               <div
                 key={record.id}
                 onClick={() => record.record && handleLoadRecord(record.record)}
-                className="p-6 rounded-2xl hover:scale-[1.01] transition-all duration-300 cursor-pointer group"
+                className="moon-rise p-6 rounded-2xl hover:scale-[1.01] active:scale-[0.98] transition-all duration-300 cursor-pointer group"
                 style={{
                   ...GLASS_STYLE,
-                  animationDelay: `${index * 100}ms`,
-                  animation: 'fadeInUp 0.5s ease-out forwards'
-                }}
+                  '--i': Math.min(index, 12),
+                } as React.CSSProperties}
               >
                 <div className="flex items-center justify-between flex-wrap gap-4">
                   {record.coverUrl && (
-                    <img src={record.coverUrl} alt="" loading="lazy" className="h-20 w-14 shrink-0 rounded-md object-cover shadow-md" />
+                    <img src={record.coverUrl} alt="" data-morph={`cover-${record.id}`} className="h-20 w-14 shrink-0 rounded-md object-cover shadow-md" />
                   )}
                   <div className="flex-1">
                     <div className="flex items-center gap-3 mb-2">

@@ -1057,7 +1057,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", FRAMES)
+        self.send_header("Content-Security-Policy", f"{FRAMES} {moon.trial() or ''}".strip())
         self.for_moon()
         if name:
             self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + urllib.parse.quote(name))
@@ -1406,11 +1406,12 @@ class Door(H):
         h = self.headers
         a = outside.admit(self.path, h.get("Host") or "", h.get("Origin"), h.get("Cookie"))
         if a == "in":
+            outside.used()
             return then()
         self.close_connection = True
         self.send_response(303 if a == "enter" else 404)
         if a == "enter":                                             # the browser keeps the page asked for after the # by itself
-            self.send_header("Set-Cookie", f"mr={outside.now['key']}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000")
+            self.send_header("Set-Cookie", f"mr={outside.now['key']}; Path=/; HttpOnly; Secure; {'SameSite=None; Partitioned' if outside.CLOUD else 'SameSite=Lax'}; Max-Age=2592000")      # online it also opens inside mooon.site/man
             self.send_header("Location", "/")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Robots-Tag", "noindex")
@@ -1470,6 +1471,8 @@ if __name__ == "__main__":
         return [t for t, in index.connect().execute("select text from line where page=? and length(text)>5 order by n", (k,))]
 
     outside._hands.update(receive=receive, show=intake.show, lines=first_lines, name=called)
+    if outside.CLOUD:
+        threading.Thread(target=outside.busy, daemon=True).start()
     threading.Thread(target=ThreadingHTTPServer(("0.0.0.0" if outside.CLOUD and not WINDOWS else "127.0.0.1", outside.DOOR), Door).serve_forever, daemon=True).start()
     outside.restart()
     subprocess.Popen([sys.executable, str(ROOT / "tools/detached.py"), "resume"], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

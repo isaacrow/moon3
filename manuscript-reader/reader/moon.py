@@ -11,6 +11,16 @@ VERSION = 1                                                          # raised wh
 SITES = {"https://mooon.site", "https://www.mooon.site"}
 
 
+def trial():
+    """The address of a copy of Moon that is being tried out before it goes live, one line in data/moon-trial.txt; usually none"""
+    from . import ROOT
+    try:
+        a = (ROOT / "data/moon-trial.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return a if re.fullmatch(r"https://[a-z0-9-]+\.trycloudflare\.com", a) else None
+
+
 def _server():
     """The server that is running: started as a program it is __main__, and importing it again would load everything twice"""
     m = sys.modules.get("__main__")
@@ -21,7 +31,7 @@ def _server():
 
 
 def may(origin, path):
-    return origin in SITES and path.split("?")[0].startswith("/moon/")
+    return (origin in SITES or bool(origin) and origin == trial()) and path.split("?")[0].startswith("/moon/")
 
 
 def record(key):

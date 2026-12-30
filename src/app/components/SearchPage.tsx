@@ -436,11 +436,8 @@ export function SearchPage({ onLoadRecord, onNewRecord, onDraft }: SearchPagePro
               return (
                 <div
                   key={savedRecord.id}
-                  className="glass-card p-8 hover:scale-[1.02] transition-all duration-300 group"
-                  style={{
-                    animationDelay: `${index * 100}ms`,
-                    animation: 'fadeInUp 0.6s ease-out forwards'
-                  }}
+                  className="moon-rise glass-card p-8 hover:scale-[1.02] transition-all duration-300 group"
+                  style={{ '--i': Math.min(index, 12) } as React.CSSProperties}
                 >
                   <div className="flex items-start gap-6">
                     {/* Big Cover Image */}
@@ -449,6 +446,7 @@ export function SearchPage({ onLoadRecord, onNewRecord, onDraft }: SearchPagePro
                         {savedRecord.coverImage ? (
                           <img
                             src={savedRecord.coverImage}
+                            data-morph={`cover-${savedRecord.id}`}
                             alt={displayTitle}
                             className="w-full h-full object-cover"
                             onError={(e) => {

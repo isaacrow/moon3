@@ -20,6 +20,8 @@ const onScreen = (el: HTMLElement | null | undefined) => {
 /** The logo of a card that is on the screen, or its icon: what glides. */
 export const pictureOf = (el: HTMLElement | null | undefined) => onScreen(el?.querySelector<HTMLElement>('img') ?? el?.querySelector<HTMLElement>('svg'));
 const logos = () => [...document.querySelectorAll<HTMLElement>('[data-moon-logo]')];
+/** What stands on both screens (a record's cover, a section's icon, the light under the open section) carries `data-morph`, one name for one thing, and glides. */
+const travellers = () => [...document.querySelectorAll<HTMLElement>('[data-morph]')].filter(onScreen);
 const topLogo = () => onScreen(logos().find((l) => getComputedStyle(l).visibility !== 'hidden')) ?? null;
 
 /** `change` puts the new screen on; `from` and `to` find the logo's place before and after it. */
@@ -35,17 +37,33 @@ export function morph(change: () => void, from?: () => HTMLElement | null, to?: 
     el.style.transition = 'none'; el.style.visibility = 'visible';
     el.style.viewTransitionName = NAME;
   };
+  const things = () => {
+    const seen = new Set<string>();
+    for (const el of travellers()) {
+      const name = el.dataset.morph!.replace(/[^\w-]/g, '_');
+      if (seen.has(name)) continue;
+      seen.add(name); named.add(el);
+      el.style.viewTransitionName = name;
+    }
+  };
+  const bar = () => !!onScreen(document.querySelector<HTMLElement>('[data-moon-bar]'));
+  const hadBar = bar();
   const card = pressed;
   pressed = null;
   only((from ? from() : pictureOf(card)) ?? topLogo());
+  things();
   const t = (document as Vt).startViewTransition!(async () => {
     flushSync(change);
     // A screen that is still being fetched is waited for, so that it is the screen that rises and not a spinner.
     for (let i = 0; i < 40 && document.querySelector('[data-screen-loading]'); i++) await new Promise((r) => setTimeout(r, 30));
     for (const l of named) l.style.visibility = '';
     only((to ? to() : null) ?? topLogo());
+    things();
+    // The same bar before and after stays still instead of fading into itself.
+    document.documentElement.classList.toggle('moon-bar-stays', hadBar && bar());
   });
   t.finished.catch(() => {}).finally(() => {
     for (const l of named) { l.style.viewTransitionName = ''; l.style.visibility = ''; l.style.transition = ''; }
+    document.documentElement.classList.remove('moon-bar-stays');
   });
 }

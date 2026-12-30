@@ -52,7 +52,7 @@ export function RecordCoverPanel({ recordId, coverUrl, isbn, language, onChange,
     <div className="flex items-center gap-3 p-3" style={box} dir={ar ? 'rtl' : 'ltr'}>
       <div className="h-24 w-16 shrink-0 overflow-hidden rounded-md flex items-center justify-center" style={{ background: 'rgba(255,255,255,0.12)' }}>
         {coverUrl || pendingPreview
-          ? <img src={coverUrl || pendingPreview || ''} alt={ar ? 'الغلاف' : 'Cover'} className="h-full w-full object-cover" />
+          ? <img src={coverUrl || pendingPreview || ''} alt={ar ? 'الغلاف' : 'Cover'} data-morph={recordId ? `cover-${recordId}` : undefined} className="h-full w-full object-cover" />
           : <BookOpen className="h-6 w-6 text-white/50" />}
       </div>
       <div className="min-w-0 space-y-2">

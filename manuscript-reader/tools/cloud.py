@@ -16,12 +16,13 @@ import pack  # noqa: E402
 
 PICTURE = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
 PRIVATE = {"outside.json", "tunnel.yml", "cloud.key"}
+NEVER = ("data", "runpod")                                             # the way into the rented machine
 TOP = {"app", "reader", "tools", "tests", "data", "models", "pics", "cache"}
 
 
 def keep(b):
     p = b.parts
-    if p[0] not in TOP and p[0] != "PLAN.md" or b.name in PRIVATE or b.suffix in (".exe", ".whl"):
+    if p[:2] == NEVER or p[0] not in TOP and p[0] != "PLAN.md" or b.name in PRIVATE or b.suffix in (".exe", ".whl"):
         return False
     if p[:2] in (("models", "ollama"), ("models", "gguf")) or p[:2] == ("data", "books") and b.name == "letters.bin":
         return False

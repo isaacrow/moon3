@@ -4,6 +4,8 @@ Newest first. Each line names the pull request that made the change.
 
 ## December 2026
 
+- The highlight of the open section, a section's icon and a book's cover glide from one screen of Moon to the next, and cards rise one after another, with the public catalogue's timing.
+- `/man/`: the manuscript reader on its owner's rented machine. It opens there when it is on; when it is off, the Super Admin turns it on with one press. The machine stops itself after an hour without use. Needs two server secrets, `MOON_READER_LINK` and `RUNPOD_API_KEY`; until then the page says that the reader is not connected.
 - Every step between the public catalogue, the sign-in screen, the dashboard, the editor, the manuscript reader and the PDF library moves as the catalogue does between a book and its author: the page left blurs away, the next one rises, and Moon's logo glides to its new place. Someone who asked their device for less motion gets none of it.
 - The manuscript reader (`/reader/`) and the PDF library (`/pdf-library/`) open inside Moon on the whole screen, each in its own design: the button that was pressed grows into the program, and the program shrinks back into it. They stay open behind Moon, so nothing in them is lost. The library is a project of its own, apart from the manuscripts.
 - Moon's search also finds words on manuscript pages and in the PDF books. A reader page or a book starts an unsaved record, and what the reader found is offered to a record one press at a time. Both programs run on their owner's PC, behind small doors that let Moon in and nothing else; without them these parts stay hidden.

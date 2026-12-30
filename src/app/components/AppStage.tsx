@@ -29,7 +29,7 @@ async function answers(url: string, wait: number): Promise<boolean> {
 }
 
 /** Where Moon's logo stands on a program's screen: in the middle while it opens, then on the way back. */
-export const stageLogo = (app: StageApp) => document.querySelector<HTMLElement>(`[data-stage="${app}"].ready [data-glide], [data-stage="${app}"]:not(.ready) .moon-stage-cover img`);
+export const stageLogo = (app: string) => document.querySelector<HTMLElement>(`[data-stage="${app}"].ready [data-glide], [data-stage="${app}"]:not(.ready) .moon-stage-cover img`);
 
 export function AppStage({ app, shown, at, isAr, cataloger, url, onHome, onAt, onDraft }: {
   app: StageApp; shown: boolean; at?: string; isAr: boolean; cataloger?: string; url?: string; onHome: () => void; onAt?: (key: string) => void; onDraft?: Draft;
@@ -83,7 +83,7 @@ export function AppStage({ app, shown, at, isAr, cataloger, url, onHome, onAt, o
         {state === 'away' ? (
           <div className="max-w-md mx-4 p-7 text-center" style={glass} role="alert">
             <img src={new URL('../../assets/black.png', import.meta.url).href} alt="Moon" className="h-20 mx-auto object-contain" />
-            <h1 className="mt-3 text-lg font-black text-slate-900">{t(a.ar, a.en)}</h1>
+            <h1 className="mt-3 text-lg font-black text-center text-slate-900">{t(a.ar, a.en)}</h1>
             <p className="mt-2 text-sm text-slate-700">{t(a.awayAr, a.awayEn)} {t('وإن سألك المتصفح عن الشبكة المحلية فاسمح له.', 'If the browser asks about the local network, allow it.')}</p>
             <div className="mt-5 flex flex-wrap justify-center gap-2">
               <button type="button" className={dark} onClick={look}><RotateCw className="h-4 w-4" /> {t('حاول ثانية', 'Try again')}</button>

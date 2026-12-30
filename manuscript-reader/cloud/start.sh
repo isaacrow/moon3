@@ -37,4 +37,4 @@ fi
 curl -s -o /dev/null http://127.0.0.1:$READER_PORT/ || { echo "It did not start. The reason:"; tail -20 runs/app.log; exit 1; }
 echo; echo "Ready. Your private link. Whoever has it can use the reader:"; echo
 echo "$READER_CLOUD/k/$(cat data/cloud.key)"; echo
-echo "Finished for today? Stop the machine on the RunPod page, or it keeps costing money."
+echo "It stops by itself after an hour without use, if boot.sh started it. Otherwise stop it on the RunPod page."

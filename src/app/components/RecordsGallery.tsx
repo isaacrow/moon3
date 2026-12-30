@@ -118,6 +118,7 @@ export function RecordsGallery({ onLoadRecord, onEditRecord, onViewRecord }: Rec
               {record.coverImage && !imageErrors.has(record.id) ? (
                 <img
                   src={record.coverImage}
+                  data-morph={`cover-${record.id}`}
                   alt={record.title}
                   className="w-full h-full object-cover"
                   onError={() => handleImageError(record.id)}

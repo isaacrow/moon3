@@ -288,13 +288,12 @@ export function SectionMenus({ isAr, isDark, isSuperAdmin, current, onOpenSectio
           <DropdownMenu key={s.id}>
             <DropdownMenuTrigger asChild>
               <button
-                className="flex items-center gap-1.5 py-1.5 px-2.5 rounded-full text-xs font-bold cursor-pointer transition-colors"
-                style={{
-                  color: isDark ? '#ffffff' : '#0f172a',
-                  background: active ? (isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.08)') : 'transparent',
-                }}
+                className="relative isolate flex items-center gap-1.5 py-1.5 px-2.5 rounded-full text-xs font-bold cursor-pointer transition-colors"
+                style={{ color: isDark ? '#ffffff' : '#0f172a' }}
+                aria-current={active ? 'true' : undefined}
                 title={isAr ? s.ar : s.en}
               >
+                {active && <span aria-hidden="true" data-morph="nav-pill" className="absolute inset-0 -z-10 rounded-full" style={{ background: isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.08)' }} />}
                 <Icon className="h-3.5 w-3.5" />
                 <span className="hidden xl:inline">{isAr ? s.ar : s.en}</span>
                 <ChevronDown className="h-3 w-3 opacity-60" />
@@ -352,7 +351,7 @@ export function SectionPage({ section, isAr, isSuperAdmin, onRun, children }: {
   return (
     <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8" dir={isAr ? 'rtl' : 'ltr'}>
       <header className="mb-6 flex items-center gap-3">
-        <span className="p-3" style={glass}><Icon className="h-6 w-6 text-slate-800" /></span>
+        <span className="p-3" style={glass}><Icon className="h-6 w-6 text-slate-800" data-morph={`section-${section.id}`} /></span>
         <div>
           <h1 className="text-2xl font-black text-slate-900">{isAr ? section.ar : section.en}</h1>
           <p className="text-sm text-slate-600">{isAr ? section.arNote : section.enNote}</p>
@@ -410,11 +409,12 @@ export function SectionCards({ isAr, onOpenSection }: { isAr: boolean; onOpenSec
           <motion.button
             key={s.id}
             whileHover={{ y: -2 }}
+            whileTap={{ scale: 0.98 }}
             onClick={() => onOpenSection(s.id)}
             className="text-start p-4 flex flex-col gap-1.5 cursor-pointer"
             style={{ background: 'rgba(255,255,255,0.6)', borderRadius: 16, backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)', border: '1px solid rgba(255,255,255,0.9)' }}
           >
-            <span className="flex items-center gap-2 font-bold text-slate-900"><Icon className="h-5 w-5 text-slate-700" />{isAr ? s.ar : s.en}</span>
+            <span className="flex items-center gap-2 font-bold text-slate-900"><Icon className="h-5 w-5 text-slate-700" data-morph={`section-${s.id}`} />{isAr ? s.ar : s.en}</span>
             <span className="text-xs text-slate-600">{line || (isAr ? s.arNote : s.enNote)}</span>
           </motion.button>
         );
