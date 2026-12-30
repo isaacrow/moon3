@@ -4,11 +4,12 @@ The page is cut into short passages of a few lines, because a line of a manuscri
 Where the page matches a typed book closely, the printed words are translated instead of the reading: they hold fewer mistakes.
 Everything runs on this computer. Finished passages are kept in data/translations.db.
 """
-from . import ROOT
+from . import QUIET, ROOT
 import hashlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import threading
@@ -38,9 +39,9 @@ def models():
 def wake():
     if (m := models()) is not None:
         return m
-    exe = next((p for p in (str(ROOT / "ollama/ollama.exe"), os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe")) if os.path.exists(p)), "")
+    exe = next((p for p in (str(ROOT / "ollama/ollama.exe"), os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe"), shutil.which("ollama") or "") if os.path.exists(p)), "")
     if os.path.exists(exe) and STORE.exists():
-        subprocess.Popen([exe, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW,
+        subprocess.Popen([exe, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=QUIET,
                          env=dict(os.environ, OLLAMA_MODELS=str(STORE), OLLAMA_HOST=f"127.0.0.1:{PORT}", OLLAMA_MAX_LOADED_MODELS="1"))
         for _ in range(70):
             time.sleep(.5)

@@ -1,5 +1,5 @@
 """The app. python -m reader.server  -> http://localhost:8790   (this computer only)"""
-from . import ROOT
+from . import moon, QUIET, ROOT, WINDOWS, runs
 from . import layout, night, outside
 import base64
 import hashlib
@@ -19,7 +19,7 @@ from . import index, intake, library, objects, teach
 from .catalog import records, split_of
 from . import memory, quiet
 from .lines import Ahead
-from .harvest import PAGES, key_of, page_crops
+from .harvest import PAGES, key_of, page_crops, page_lines
 from .pack import PACK, small
 from .library import corrections
 from .text import clean, skeleton
@@ -85,7 +85,7 @@ def read(key, first=True):
     if not (PAGES / f"{key}.json").exists() or not got or (got[0].rstrip("+") != now and not got[0].startswith("hand") and not background()):   # an older reading will do while training
         AHEAD.read(key, CAT[key]["file"], first)
         got = c.execute("select model from page where page=?", (key,)).fetchone()
-    d = page_crops(key)[0]
+    d = page_lines(key)
     if d.get("turned"):                                              # put upright since the app was started
         CAT[key]["file"] = str(ROOT / "data/turned" / f"{key}.jpg")
     rows = {x[0]: x for x in c.execute("select n,text,conf,chars from line where page=?", (key,))}
@@ -345,12 +345,12 @@ def recent_files():
 def search(q="", script="", has="", limit=60):
     """Manuscripts only: titles, authors and numbers, plus words inside the pages even where letters were misread."""
     f, fix = library.facts() if has in ("stamp", "decoration", "red") else {}, corrections() if has == "corrected" else {}
-    book = library.matched() if has == "book" else holding(has) if has in ("verse", "date", "note") else set()
+    book = library.matched() if has == "book" else holding(has) if has in ("verse", "saying", "date", "note") else set()
     done = {p for p, _ in fix}
 
     def ok(k):
         return (not script or CAT[k]["script"] == script) and (
-            not has or (k in done if has == "corrected" else k in book if has in ("book", "verse", "date", "note") else f.get(k, {}).get(has, 0) > 0))
+            not has or (k in done if has == "corrected" else k in book if has in ("book", "verse", "saying", "date", "note") else f.get(k, {}).get(has, 0) > 0))
     s = skeleton(q).lower()
     keys = [k for k in CAT if k.startswith("up_")][::-1] + [k for k in CAT if not k.startswith("up_")]
     named = [k for k in keys if (not s or s in CAT[k]["skel"]) and ok(k)]
@@ -367,7 +367,7 @@ def _spare():
     """Free memory of the graphics card, in MB."""
     try:
         return int(subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"], capture_output=True, text=True,
-                                  timeout=5, creationflags=subprocess.CREATE_NO_WINDOW).stdout.split()[0])
+                                  timeout=5, creationflags=QUIET).stdout.split()[0])
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return 0
 
@@ -615,7 +615,139 @@ def holding(what):
     c = finds.store()
     if what == "note":
         return {p for p, f in c.execute("select page,found from page where notes>0") if any(f'"kind": "{k}"' in f for k in ("copyist", "end", "owner", "endowment", "checked"))}
-    return {p for p, in c.execute(f"select page from page where {'verses' if what == 'verse' else 'dates'}>0")}
+    return {p for p, in c.execute(f"select page from page where {dict(verse='verses', saying='sayings').get(what, 'dates')}>0")}
+
+
+def both(key):
+    """The page as the fast reader and as the large reader see it, line under line. Changes nothing that is stored."""
+    from . import two
+    from .text import distance
+    if not two.ready():
+        raise ValueError("The large reader is not on this computer.")
+    p = read(known(key))
+    with gpu:
+        got = two.page(key, page_crops(key)[2])
+    rows = []
+    for l in p["lines"]:
+        a, b = got["fast"][l["n"]], got["large"][l["n"]]
+        if not a and not b:
+            continue
+        x, y = two.words(a, b)
+        r = dict(n=l["n"], fast=x, large=y, same=not any(d for _, d in x + y))
+        if l["fixed"]:                                               # a person said what stands here: count the wrong letters of each
+            t = skeleton(l["fixed"])
+            r.update(truth=l["fixed"], off=[distance(skeleton(a), t), distance(skeleton(b), t)])
+        rows.append(r)
+    return dict(rows=rows, differ=sum(not r["same"] for r in rows), scores=two.scores())
+
+
+def wise_facts(key):
+    """People, hadith with the ruling of a named scholar, and what else is known of the page. No language model."""
+    from . import finds, tafsir, wise
+    p = read(known(key))
+    W = [(w, l["n"]) for l in p["lines"] for w in (l.get("fixed") or l["text"] or "").split() if skeleton(w)]
+    words, f = [w for w, _ in W], finds.look(p["lines"])
+    at = lambda x: dict(lines=list(dict.fromkeys(n for _, n in W[x["a"]:x["b"] + 1])), said=" ".join(words[x["a"]:x["b"] + 1]))
+    S = [dict(text=x["text"], book=x["book"], volume=x["volume"], page=x["page"], also=x["also"], lines=x["lines"], ruling=wise.ruling(x)) for x in f["sayings"]]
+    good = sum(l["conf"] >= .8 for l in p["lines"] if l["text"]) / max(1, sum(bool(l["text"]) for l in p["lines"]))
+    return dict(days=f["dates"], people=[dict(x, **at(x)) for x in wise.people(words)], hadith=S, verses=[dict(name=v["name"], en=v["en"], sura=v["sura"], verse=v["verse"], to=v["to"], text=v["text"], lines=v["lines"], tafsir=tafsir.look(v["sura"], v["verse"])) for v in f["verses"]], dates=len(f["dates"]), notes=len(f["notes"]), sure=round(good, 2), words=len(words))
+
+
+def ms_of(key):
+    """The manuscript a page belongs to, as reader/links.py names it"""
+    return CAT[known(key)]["id"]
+
+
+def web(key):
+    """The mind map of a manuscript: branches, each with the things it is tied to"""
+    from . import discover, links
+    ms, k, out = ms_of(key), known(key), []
+    r, D = CAT[k], discover.load()
+    add = lambda kind, items: items and out.append(dict(kind=kind, items=items))
+    ms_item = lambda i, sub="": dict(name=CAT[i]["title"] or CAT[i]["call"], sub=" · ".join(x for x in (CAT[i]["call"], sub) if x), key=i)
+    who = [(role, p) for p in D["P"].values() for role, L in p["roles"].items() if ms in L]
+    for role in ("author", "copyist", "about", "other"):
+        add(role, [dict(name=p["name"], sub=p["dates"], share=["catalogued", discover._key(p["name"])], n=len({i for L in p["roles"].values() for i in L}) - 1) for q, p in who if q == role][:5])
+    if r.get("date"):
+        add("date", [dict(name=re.sub(r"\s+", " ", r["date"]).strip(" .[]"))])
+    add("subject", [dict(name=s) for s in links.subjects_of(ms)[:4]])
+    add("work", [dict(name=x["title"], sub=x["author"], share=["work", w], n=len(x["links"]) - 1) for w, x in D["F"].items() if ms in x["links"]][:5])
+    if links.ready():
+        T = links.ties(ms)
+        for kind in ("person", "verse", "hadith"):
+            add(kind, [dict(name=x["name"], page=x["page"], share=[kind, x["what"]], n=x["others"]) for x in T.get(kind, [])])
+        add("meaning", [ms_item(i, f"{round(100 * s)}%") for i, s in links.near(ms, 7) if i in CAT])
+    return dict(key=k, title=r["title"] or r["call"], sub=" · ".join(x for x in (r["call"], r["author"]) if x), branches=out)
+
+
+def web_share(kind, what, key):
+    """Everything else tied to the same person, work, verse or hadith"""
+    from . import discover, links, tafsir
+    ms, D = ms_of(key), discover.load()
+    if kind == "catalogued":
+        L = sorted({i for v in D["P"].get(what, {}).get("roles", {}).values() for i in v})
+    elif kind == "work":
+        L = list(D["F"].get(what, {}).get("links", {}))
+    else:
+        L = links.share(kind, what, ms)
+    L = [i for i in L if i in CAT and i != ms]
+    more = tafsir.look(*map(int, what.split(":"))) if kind == "verse" and re.fullmatch(r"\d+:\d+", what) else []
+    return dict(all=len(L), items=[dict(key=i, title=CAT[i]["title"] or CAT[i]["call"], call=CAT[i]["call"], author=CAT[i]["author"]) for i in L[:40]], tafsir=more)
+
+
+_whole = threading.Lock()
+
+
+def linked_data(key, kind):
+    """One record as BIBFRAME, or the whole catalogue as a zip"""
+    from . import bibframe
+    if kind == "zip":
+        f = ROOT / "cache/catalogue-bibframe.zip"
+        from .catalog import PICS
+        new = max(x.stat().st_mtime for x in (PICS / "all_manuscripts.jsonl", ROOT / "data/links.db", ROOT / "reader/bibframe.py") if x.exists())
+        with _whole:
+            if not f.exists() or f.stat().st_mtime < new:
+                bibframe.whole(f.with_suffix(".part"))
+                f.with_suffix(".part").replace(f)
+        return f.read_bytes(), "application/zip", f.name
+    if kind not in bibframe.KINDS:
+        raise ValueError("Choose Turtle, JSON-LD or RDF/XML.")
+    ms = ms_of(key)
+    r = next(bibframe.rows({ms}), None)
+    if not r:
+        raise ValueError("This page is not in the catalogue yet, so there is no record to export.")
+    f, mime = bibframe.WRITE[kind]
+    return f([bibframe.record(r, bibframe.found(ms))]).encode("utf-8"), mime + "; charset=utf-8", re.sub(r"[^\w\-.]+", "_", CAT[known(key)]["call"] or ms) + "." + kind
+
+
+WISE = ROOT / "data/about.json"
+_wise = threading.Lock()
+
+
+def about_events(d):
+    """The language model's summary of a page; kept, so that the second look costs nothing"""
+    from . import ask, wise
+    k, lang = known(d["key"]), "en" if d.get("lang") == "en" else "ar"
+    L = [(l["n"], l.get("fixed") or l["text"]) for l in read(k)["lines"] if l.get("fixed") or l["text"] and l["conf"] >= .55]
+    if sum(len(t.split()) for _, t in L) < 25:
+        yield dict(about=dict(few=True, topic="", summary="", points=[]))
+        return
+    mark = hashlib.sha1((wise.ASK[lang] + "3" + json.dumps(L, ensure_ascii=False)).encode()).hexdigest()[:16]
+    with _wise:
+        kept = json.loads(WISE.read_text(encoding="utf-8")) if WISE.exists() else {}
+    if kept.get(f"{k}|{lang}", {}).get("mark") == mark and not d.get("again"):
+        yield dict(about=kept[f"{k}|{lang}"]["about"])
+        return
+    with Talking() as t:
+        for e in wise.about(L, lang, gpu=t.ours or ask.loaded() or _spare() >= 5600, title="" if k.startswith("up_") else CAT[k]["title"]):
+            if e.get("about", {}).get("summary"):
+                with _wise:
+                    kept = json.loads(WISE.read_text(encoding="utf-8")) if WISE.exists() else {}
+                    kept[f"{k}|{lang}"] = dict(mark=mark, about=e["about"])
+                    part = WISE.with_suffix(".part")
+                    part.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
+                    part.replace(WISE)
+            yield e
 
 
 def found(key, whole=False, page=None):
@@ -624,7 +756,7 @@ def found(key, whole=False, page=None):
     c = finds.store()
     if not whole:
         f = finds.look((page or read(known(key)))["lines"])
-        c.execute("insert or replace into page values(?,?,?,?,?,?)", (key, index.connect().execute("select model from page where page=?", (key,)).fetchone()[0], len(f["verses"]), len(f["dates"]), len(f["notes"]), json.dumps(f, ensure_ascii=False)))
+        c.execute("insert or replace into page(page,stamp,verses,dates,notes,found,sayings) values(?,?,?,?,?,?,?)", finds.keep(key, index.connect().execute("select model from page where page=?", (key,)).fetchone()[0], f))
         c.commit()
         return f
     leaves = sorted(teach.group(known(key))[1])
@@ -637,6 +769,38 @@ def found(key, whole=False, page=None):
     return dict(pages=out, waiting=waiting)
 
 
+def discovered(what, q):
+    """The collection as a whole: its years, its people, its families of works; and the calendar and letter-number tools."""
+    from . import discover as d
+    d.ONLY = CAT
+    if what == "":
+        return d.overview(CAT)
+    if what == "between":
+        L = d.between(int(q["a"]), int(q["b"]), CAT)
+        return dict(n=len(L), pages=[brief(i) for i in L[:300]])
+    if what == "people":
+        return d.people(q.get("q", ""), q.get("role", ""))
+    if what == "person":
+        p = d.person(q["id"], CAT)
+        return dict(p, roles={r: [brief(i) for i in v] for r, v in p["roles"].items() if v})
+    if what == "works":
+        return d.works(q.get("q", ""))
+    if what == "work":
+        w = d.work(q["id"], CAT)
+        for L in w["links"].values():
+            for g in L:
+                g["pages"] = [brief(i) for i in g.pop("ids")[:40]]
+        return dict(w, copies=[brief(i) for i in w["copies"]])
+    if what == "abjad":
+        return d.abjad(q.get("q", "")[:300])
+    if what == "year":
+        y = int(q["y"])
+        if not 1 <= y <= 2200:
+            raise ValueError("Write a year between 1 and 2200.")
+        return dict(years=d.year(y, "ce" not in q))
+    raise ValueError("Not found")
+
+
 def found_table(key):
     import csv
     import io
@@ -646,6 +810,8 @@ def found_table(key):
     for g in found(key, True)["pages"]:
         for v in g["verses"]:
             w.writerow([g["key"], "Quran", f'{v["name"]} {v["sura"]}:{v["verse"]}' + (f'-{v["to"]}' if v["to"] > v["verse"] else ""), v["said"]])
+        for v in g.get("sayings", []):
+            w.writerow([g["key"], "hadith", v["book"]["ar"] + (f' {v["volume"]}/{v["page"]}' if v["page"] else ""), v["said"]])
         for d in g["dates"]:
             w.writerow([g["key"], "date", f'{d["year"]} AH ({d["ce"]})', d["said"]])
         for n in g["notes"]:
@@ -669,7 +835,7 @@ def patch(key, box):
         raise ValueError("That page is not in the collection")
     if not f.exists():
         from .core import open_page
-        d, b = page_crops(key)[0], io.BytesIO()
+        d, b = page_lines(key), io.BytesIO()
         im = open_page(CAT[key]["file"])
         k = im.width / d["size"][0]
         m = .08 * max(box[2] - box[0], box[3] - box[1])
@@ -777,7 +943,7 @@ def strip(key, n):
     f = ROOT / "cache/strips" / f"{known(key)}-{int(n)}.jpg"
     if not f.exists():
         from .core import open_page
-        d, b = page_crops(key)[0], io.BytesIO()
+        d, b = page_lines(key), io.BytesIO()
         im = open_page(CAT[key]["file"])
         k, P, B = im.width / d["size"][0], d["lines"][n]["poly"], d["lines"][n]["base"]
         x0, x1 = min(p[0] for p in B), max(p[0] for p in B)
@@ -798,7 +964,7 @@ def showcase(n=8):
     c, out = index.connect(), []
     for p, k, t, _ in random.sample(L, min(n * 3, len(L))):
         ch = c.execute("select chars from line where page=? and n=?", (p, k)).fetchone()
-        poly = page_crops(p)[0]["lines"][k]["base"]
+        poly = page_lines(p)["lines"][k]["base"]
         if max(y for _, y in poly) - min(y for _, y in poly) < .04 * (poly[-1][0] - poly[0][0] or 1):      # level lines show best
             out.append(dict(**brief(p), n=k, text=t, chars=json.loads(ch[0])))
     return out[:n]
@@ -809,7 +975,8 @@ def overview():
     f, scripts = library.facts(), {}
     for r in CAT.values():
         scripts[r["script"] or "unknown"] = scripts.get(r["script"] or "unknown", 0) + 1
-    s.update(way=way(), scripts=scripts, stamped=sum(1 for x in f.values() if x["stamp"]), decorated=sum(1 for x in f.values() if x["decoration"]),
+    from . import two
+    s.update(two=two.scores(), way=way(), scripts=scripts, stamped=sum(1 for x in f.values() if x["stamp"]), decorated=sum(1 for x in f.values() if x["decoration"]),
              red=sum(1 for x in f.values() if x["red"]), looked=len(f), identified=len(library.matched()), recent=[
                  dict(r, call=CAT[r["key"]]["call"]) for r in library.recent() if r["key"] in CAT])
     return s
@@ -822,28 +989,21 @@ def nights():
         try:
             if night.due(time.time() - _m.get("used", time.time())) and not background() and not (job["p"] and job["p"].poll() is None):
                 subprocess.Popen([sys.executable, str(ROOT / "tools/detached.py"), "start", "night", "reader.night"], cwd=ROOT, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+                                 stderr=subprocess.DEVNULL, creationflags=QUIET)
         except (OSError, ValueError) as e:
             print("night:", e, flush=True)
 
 
 def background():
     """The step of a job started with tools/detached.py that is still running, if any. Heavier jobs first."""
-    import ctypes
-    k = ctypes.windll.kernel32
     found = []
     for f in sorted((ROOT / "runs").glob("*.state.json")):
         try:
             s = json.loads(f.read_text())
         except (OSError, ValueError):
             continue
-        h = k.OpenProcess(0x1000, False, s["me"])               # query only
-        if h:
-            code = ctypes.c_ulong()
-            k.GetExitCodeProcess(h, ctypes.byref(code))
-            k.CloseHandle(h)
-            if code.value == 259 and not s["step"].startswith("wait:"):
-                found.append(s["step"].split())
+        if runs(s["me"]) and not s["step"].startswith("wait:"):
+            found.append(s["step"].split())
     return min(found, key=lambda s: s[0] in ("reader.objects", "reader.shelf", "reader.ask", "reader.finds", "reader.translate", "tools.fetch"), default=None)
 
 
@@ -897,6 +1057,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", FRAMES)
+        self.for_moon()
         if name:
             self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + urllib.parse.quote(name))
         self.end_headers()
@@ -909,6 +1070,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
+        self.for_moon()
         self.end_headers()
         self.close_connection = True
         put = lambda e: (self.wfile.write(json.dumps(e, ensure_ascii=False).encode() + b"\n"), self.wfile.flush())
@@ -922,10 +1084,30 @@ class H(BaseHTTPRequestHandler):
             put(dict(error=f"{e}" or type(e).__name__))
 
     def ok_host(self):
-        """Only this computer's own page may talk to the app."""
+        """Only this computer's own page may talk to the app; Moon's own pages may use the addresses under /moon/."""
         host = (self.headers.get("Host") or "").split(":")[0]
         org = self.headers.get("Origin")
-        return host in ("localhost", "127.0.0.1") and (not org or urllib.parse.urlparse(org).hostname in ("localhost", "127.0.0.1"))
+        return host in ("localhost", "127.0.0.1") and (not org or urllib.parse.urlparse(org).hostname in ("localhost", "127.0.0.1") or moon.may(org, self.path))
+
+    def for_moon(self):
+        """Lets a page of Moon read an answer from /moon/; a browser keeps it from every other site"""
+        org = self.headers.get("Origin")
+        if org and self.path.startswith("/moon/") and H.ok_host(self):
+            self.send_header("Access-Control-Allow-Origin", org)
+            self.send_header("Vary", "Origin")
+
+    def do_OPTIONS(self):
+        """What a browser asks before it lets Moon send something here"""
+        ok = self.path.startswith("/moon/") and self.headers.get("Origin") and self.ok_host()
+        self.send_response(204 if ok else 403)
+        if ok:
+            self.for_moon()
+            self.send_header("Access-Control-Allow-Methods", "GET, POST")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def run(self, fn):
         try:
@@ -957,6 +1139,24 @@ class H(BaseHTTPRequestHandler):
             return self.out(context(q["key"]))
         if u.path == "/api/finds":
             return self.out(found(q["key"], bool(q.get("all"))))
+        if u.path == "/api/both":
+            return self.out(both(q["key"]))
+        if u.path.startswith("/moon/") and moon.get(self, u.path, q):
+            return
+        if u.path == "/api/links":
+            return self.out(web(q["key"]))
+        if u.path == "/api/links/share":
+            return self.out(web_share(q["kind"], q["what"], q["key"]))
+        if u.path == "/bibframe":
+            body, mime, name = linked_data(q.get("key"), q["kind"])
+            return self.out(body, mime, name=name)
+        if u.path == "/api/wise":
+            return self.out(wise_facts(q["key"]))
+        if u.path == "/api/meaning":
+            from . import lexicon
+            return self.out(lexicon.look(q["w"][:60]))
+        if u.path.startswith("/api/discover"):
+            return self.out(discovered(u.path[13:].strip("/"), q))
         if u.path == "/finds.csv":
             return self.out(found_table(q["key"]), "text/csv; charset=utf-8", name="found-in-the-manuscript.csv")
         if u.path == "/api/compare":
@@ -986,7 +1186,7 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/api/words":
             return self.out(words_to_tap(skip=set(q.get("skip", "").split("|"))))
         if u.path == "/api/letters":
-            return self.out(dict(forms=teach.forms(known(q["key"])), widths=[l["w"] for l in page_crops(q["key"])[0]["lines"]]))
+            return self.out(dict(forms=teach.forms(known(q["key"])), widths=[l["w"] for l in page_lines(q["key"])["lines"]]))
         if u.path == "/api/choices":
             k, n = known(q["key"]), int(q["n"])
             t = index.connect().execute("select text from line where page=? and n=?", (k, n)).fetchone()
@@ -1088,6 +1288,8 @@ class H(BaseHTTPRequestHandler):
             raise ValueError("That file is too large (400 MB at most)")
         body = self.rfile.read(n)
         u = urllib.parse.urlparse(self.path)
+        if u.path.startswith("/moon/") and moon.post(self, u.path, dict(urllib.parse.parse_qsl(u.query)), body):
+            return
         if u.path == "/api/upload":
             return self.out(dict(id=receive(dict(urllib.parse.parse_qsl(u.query)).get("name", "page"), body)["id"]))
         if u.path == "/api/lessons":
@@ -1110,7 +1312,7 @@ class H(BaseHTTPRequestHandler):
             return self.out(put_letters(d))
         if u.path == "/api/gather":
             if not gathering():
-                _g["p"] = subprocess.Popen([sys.executable, "-X", "utf8", "-W", "ignore", "-m", "reader.letters"], cwd=ROOT, stdout=open(ROOT / "runs/letters.log", "w"), stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
+                _g["p"] = subprocess.Popen([sys.executable, "-X", "utf8", "-W", "ignore", "-m", "reader.letters"], cwd=ROOT, stdout=open(ROOT / "runs/letters.log", "w"), stderr=subprocess.STDOUT, creationflags=QUIET)
             return self.out(dict(ok=True))
         if u.path == "/api/refuse":
             memory.refuse(str(d["was"]), str(d["now"]), known(d["key"]) if d.get("key") else None, int(d["n"]) if d.get("key") else None)
@@ -1167,6 +1369,8 @@ class H(BaseHTTPRequestHandler):
                 return self.out(scribe.write(*a, rec=models()[1]))
         if u.path == "/api/broadcast":
             return self.stream(broadcast_events(d))
+        if u.path == "/api/about":
+            return self.stream(about_events(d))
         if u.path == "/api/translate":
             return self.stream(translate_events(d))
         if u.path in ("/api/ask", "/api/picture"):
@@ -1265,8 +1469,8 @@ if __name__ == "__main__":
         return [t for t, in index.connect().execute("select text from line where page=? and length(text)>5 order by n", (k,))]
 
     outside._hands.update(receive=receive, show=intake.show, lines=first_lines, name=called)
-    threading.Thread(target=ThreadingHTTPServer(("127.0.0.1", outside.DOOR), Door).serve_forever, daemon=True).start()
+    threading.Thread(target=ThreadingHTTPServer(("0.0.0.0" if outside.CLOUD and not WINDOWS else "127.0.0.1", outside.DOOR), Door).serve_forever, daemon=True).start()
     outside.restart()
     subprocess.Popen([sys.executable, str(ROOT / "tools/detached.py"), "resume"], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     creationflags=subprocess.CREATE_NO_WINDOW)      # work cut off by a power cut goes on; finished or stopped work does not
+                     creationflags=QUIET)      # work cut off by a power cut goes on; finished or stopped work does not
     ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

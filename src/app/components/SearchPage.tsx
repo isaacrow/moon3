@@ -26,6 +26,7 @@ import {
 import { SavedRecord, searchRecords, deleteRecord, type RecordSearchFilters, type RecordSearchResult } from '../utils/recordStorageBackend';
 import { BIBFRAMERecord } from '../types/bibframe';
 import '../../styles/glassmorphism.css';
+import { ReaderSearchHits } from './reader/ReaderInMoon';
 import { toBibframeJsonLdString } from '../../services/bibframeNormalizer';
 
 const PAGE_SIZE = 50;
@@ -396,6 +397,8 @@ export function SearchPage({ onLoadRecord, onNewRecord }: SearchPageProps) {
             {searchError && <span className="text-sm font-semibold text-red-600">{searchError}</span>}
           </div>
         </div>
+
+        <ReaderSearchHits query={query} isAr={lang === 'ar'} />
 
         {/* Results Grid */}
         {results.length === 0 ? (

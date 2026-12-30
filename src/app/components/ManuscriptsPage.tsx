@@ -13,6 +13,7 @@ import { buildMarcRecord, toIso2709, toMrk } from '../utils/manuscriptMarc.js';
 import { glass, input, btn, dark, light } from './CirculationDesk';
 import { READER_URL } from '../utils/manuscriptReader';
 import { ManuscriptReader } from './ManuscriptReader';
+import { ReaderPagesOf } from './reader/ReaderInMoon';
 
 const ALQAMAR_URL = 'https://alqamar-manuscripts.onrender.com';
 
@@ -52,8 +53,8 @@ function download(name: string, data: BlobPart, type: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function ManuscriptsPage({ isAr }: { isAr: boolean }) {
-  const { canSeeManuscripts } = useAuth();
+export function ManuscriptsPage({ isAr, onDraft }: { isAr: boolean; onDraft: (record: any, title: string) => void }) {
+  const { canSeeManuscripts, user } = useAuth();
   const [state, setState] = useState(readUrl);
   const [qInput, setQInput] = useState(state.q);
   const [facets, setFacets] = useState<Facets | null>(null);
@@ -63,6 +64,12 @@ export function ManuscriptsPage({ isAr }: { isAr: boolean }) {
   const [denied, setDenied] = useState(false);
   const [suiteTab, setSuiteTab] = useState<'alqamar' | 'insights' | 'quick' | 'reader'>(() => (state.id || state.q ? 'quick' : new URLSearchParams(window.location.search).get('tab') === 'reader' ? 'reader' : 'alqamar'));
   const [iframeLoaded, setIframeLoaded] = useState(false);
+  // The menu's "Manuscript reader" opens the reader's tab even when this screen is already open.
+  useEffect(() => {
+    const f = () => { if (new URLSearchParams(window.location.search).get('tab') === 'reader') setSuiteTab('reader'); };
+    window.addEventListener('popstate', f);
+    return () => window.removeEventListener('popstate', f);
+  }, []);
   const n = useCallback((v: number) => v.toLocaleString(isAr ? 'ar-EG' : 'en-GB'), [isAr]);
 
   const update = (patch: Partial<ReturnType<typeof readUrl>>) => setState((s) => {
@@ -137,6 +144,10 @@ export function ManuscriptsPage({ isAr }: { isAr: boolean }) {
 
   const switchTab = (next: 'alqamar' | 'insights' | 'quick' | 'reader') => {
     if (next !== suiteTab) {
+      // The reader's tab has an address of its own, so its pages can be sent and refreshed.
+      const u = new URL(window.location.href);
+      if (next === 'reader') u.searchParams.set('tab', 'reader'); else { u.searchParams.delete('tab'); u.searchParams.delete('ms'); u.searchParams.delete('words'); }
+      window.history.replaceState(null, '', u.pathname + u.search);
       if (next !== 'quick') setIframeLoaded(false);
       setSuiteTab(next);
     }
@@ -197,7 +208,7 @@ export function ManuscriptsPage({ isAr }: { isAr: boolean }) {
           </div>
         </header>
 
-        {suiteTab === 'reader' ? <ManuscriptReader isAr={isAr} /> : <div className="relative w-full h-[calc(100vh-145px)] min-h-[680px] rounded-2xl overflow-hidden border border-white/60 shadow-xl bg-slate-950/5">
+        {suiteTab === 'reader' ? <ManuscriptReader isAr={isAr} cataloger={user?.username} onDraft={onDraft} /> : <div className="relative w-full h-[calc(100vh-145px)] min-h-[680px] rounded-2xl overflow-hidden border border-white/60 shadow-xl bg-slate-950/5">
           {!iframeLoaded && (
             <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 p-6 text-center bg-white/85 backdrop-blur-md">
               <Loader2 className="h-8 w-8 animate-spin text-slate-800" />
@@ -372,6 +383,7 @@ function ManuscriptDetail({ id, isAr, onClose }: { id: string; isAr: boolean; on
               </a>
             )}
           </div>
+          <ReaderPagesOf call={m.fields['رقم النسخة']} title={m.fields['العنوان']} isAr={isAr} />
           {view === 'fields' ? (
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
               {[...FIELDS.filter(([k]) => m.fields[k]), ...extra.map((k) => [k, k] as [string, string])].map(([k, en]) => (

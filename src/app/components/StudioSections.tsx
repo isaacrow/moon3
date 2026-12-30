@@ -10,7 +10,7 @@ import { motion } from 'motion/react';
 import {
   ShoppingCart, BookMarked, Repeat, Search, FilePlus, FileCode, Library, Users, UserSearch, History,
   Building2, Receipt, FileText, Newspaper, PackageCheck, Database, IdCard, ArrowLeftRight, CalendarClock,
-  Coins, Globe, ClipboardCheck, BarChart3, GraduationCap, Gauge, ChevronDown, ExternalLink, ListFilter, Link2, ShieldCheck, ScanSearch,
+  Coins, Globe, ClipboardCheck, BarChart3, GraduationCap, Gauge, ChevronDown, ExternalLink, ListFilter, Link2, ShieldCheck, ScanSearch, ScanText,
 } from 'lucide-react';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger,
@@ -208,6 +208,7 @@ export const SECTIONS: Section[] = [
       { id: 'records', icon: Library, ar: 'كل التسجيلات', en: 'All records', arNote: 'تعديل التسجيلات الببليوجرافية ومراجعتها', enNote: 'Edit and review bibliographic records', action: { kind: 'view', view: 'all-records' }, stat: 'records' },
       { id: 'review', icon: ClipboardCheck, ar: 'بانتظار المراجعة', en: 'Waiting for review', arNote: 'التسجيلات المرسلة للمراجعة والمعادة للتعديل، في لوحة التحكم', enNote: 'Records sent for review or returned for changes, on the dashboard', action: { kind: 'view', view: 'dashboard' }, stat: 'pendingReview' },
       { id: 'search', icon: Search, ar: 'البحث في التسجيلات', en: 'Search records', arNote: 'البحث في كل التسجيلات، المنشورة والمسودات', enNote: 'Search all records, published and drafts', action: { kind: 'view', view: 'search' } },
+      { id: 'reader', icon: ScanText, ar: 'قارئ المخطوطات', en: 'Manuscript reader', arNote: 'اقرأ صور المخطوطات وحللها وافتحها تسجيلات، مع مؤشر ذكي يشرح الصفحة', enNote: 'Read manuscript photos, analyse them and open them as records, with a smart cursor that explains the page', action: { kind: 'view', view: 'manuscripts', tab: 'reader' }, adminOnly: true },
       { id: 'authorities', icon: Users, ar: 'الملف الاستنادي', en: 'Authority file', arNote: 'الأسماء والموضوعات والأماكن، وإنشاء تسجيلات استنادية', enNote: 'Names, subjects and places; new authority records', action: { kind: 'view', view: 'entities' }, stat: 'entities' },
       { id: 'lc-works', icon: Link2, ar: 'ربط الأعمال بمكتبة الكونغرس', en: 'Link works to LC', arNote: 'روابط مقترحة إلى أعمال LC ومجمّعاتها، يقرّها مفهرس', enNote: 'Suggested links to LC Works and Hubs, each accepted by a cataloguer', action: { kind: 'view', view: 'lc-works' } },
       { id: 'quality', icon: ScanSearch, ar: 'فحص الجودة', en: 'Quality checks', arNote: 'روابط مكسورة وتسجيلات وكيانات مكررة على الأرجح، مع السبب', enNote: 'Broken links, likely duplicate records and entities, with the reason', action: { kind: 'view', view: 'quality' } },

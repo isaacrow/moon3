@@ -7,7 +7,7 @@ python -m reader.ask --test        measure finding, answering and refusing on th
 2. A language model on this computer (Ollama) writes an answer from those passages only.
 3. Every sentence is compared with the passage it cites; what the passage does not support is marked.
 """
-from . import ROOT
+from . import QUIET, ROOT
 import argparse
 import json
 import re
@@ -191,7 +191,7 @@ def wake():
     exe = os.path.expandvars(r"%LOCALAPPDATA%\Programs\Ollama\ollama.exe")
     exe = exe if os.path.exists(exe) else shutil.which("ollama")
     if exe:
-        subprocess.Popen([exe, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        subprocess.Popen([exe, "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=QUIET)
         for _ in range(70):                                          # finding the graphics card takes about ten seconds
             time.sleep(.5)
             if m := models():

@@ -3,35 +3,32 @@
  * reader's own computer (manuscript-reader/ in this repository, started by Moon.bat), so nothing of the collection is
  * on this website. Moon looks for it on this computer only when asked: browsers ask permission for that.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { ExternalLink, Loader2, MonitorDown, Play } from 'lucide-react';
-import { READER_URL, readerIsHere } from '../utils/manuscriptReader';
+import { READER_URL, useReader } from '../utils/manuscriptReader';
+import { ReaderRoom } from './reader/ReaderRoom';
 import { glass, dark, light } from './CirculationDesk';
 
-const KEY = 'moon_reader_here';
-
-export function ManuscriptReader({ isAr }: { isAr: boolean }) {
-  const [state, setState] = useState<'ask' | 'looking' | 'here' | 'away'>('ask');
-  const look = useCallback(async () => {
-    setState('looking');
-    const here = await readerIsHere(fetch, 20000); // the browser's permission question counts in this time
-    try { if (here) localStorage.setItem(KEY, '1'); else localStorage.removeItem(KEY); } catch { /* private window */ }
-    setState(here ? 'here' : 'away');
-  }, []);
-  useEffect(() => {
-    try { if (localStorage.getItem(KEY) === '1') look(); } catch { /* private window */ }
-  }, [look]);
+export function ManuscriptReader({ isAr, cataloger, onDraft }: { isAr: boolean; cataloger?: string; onDraft: (record: any, title: string) => void }) {
+  const { state, look } = useReader();
+  // The reader's own page keeps the tools Moon has no screen for yet: teaching, books, seals, writing new pages, voices.
+  const [whole, setWhole] = useState(false);
 
   if (state === 'here') {
+    const tab = (on: boolean) => `${on ? dark : light} px-3 py-1.5 text-xs`;
     return (
-      <div className="relative w-full h-[calc(100vh-145px)] min-h-[680px] rounded-2xl overflow-hidden border border-white/60 shadow-xl bg-white">
-        <iframe
-          src={READER_URL}
-          title={isAr ? 'قارئ المخطوطات' : 'Manuscript reader'}
-          className="w-full h-full border-0"
-          allow="fullscreen; clipboard-write; microphone; autoplay; local-network-access; loopback-network"
-        />
-      </div>
+      <>
+        <div className="flex flex-wrap gap-1.5 mb-3">
+          <button type="button" className={tab(!whole)} aria-pressed={!whole} onClick={() => setWhole(false)}>{isAr ? 'المخطوطات والتحليل' : 'Manuscripts and analysis'}</button>
+          <button type="button" className={tab(whole)} aria-pressed={whole} onClick={() => setWhole(true)}>{isAr ? 'كل أدوات القارئ' : 'All the reader’s tools'}</button>
+        </div>
+        {whole ? (
+          <div className="relative w-full h-[calc(100vh-190px)] min-h-[640px] rounded-2xl overflow-hidden border border-white/60 shadow-xl bg-white">
+            <iframe src={READER_URL} title={isAr ? 'قارئ المخطوطات' : 'Manuscript reader'} className="w-full h-full border-0"
+              allow="fullscreen; clipboard-write; microphone; autoplay; local-network-access; loopback-network" />
+          </div>
+        ) : <ReaderRoom isAr={isAr} cataloger={cataloger} onDraft={onDraft} />}
+      </>
     );
   }
   return (
@@ -50,10 +47,17 @@ export function ManuscriptReader({ isAr }: { isAr: boolean }) {
             : 'The reader is not running on this computer. Open its folder and double-click Moon.bat, then try again. If the browser asks about the local network, allow it.'}
         </p>
       )}
+      {state === 'old' && (
+        <p className="text-sm font-bold text-slate-900 mt-4" role="alert">
+          {isAr
+            ? 'القارئ يعمل على هذا الحاسوب، لكنه أقدم من مون. أغلقه وشغّل Moon.bat من جديد، وإن بقيت هذه الرسالة فحدّث مجلده. ويمكنك فتحه في صفحة وحده إلى ذلك الحين.'
+            : 'The reader is running on this computer, but it is older than Moon. Close it and start Moon.bat again; if this message stays, update its folder. Until then you can open it in its own tab.'}
+        </p>
+      )}
       <div className="flex flex-wrap justify-center gap-2 mt-5">
-        <button type="button" onClick={look} disabled={state === 'looking'} className={`${dark} px-4 py-2 text-sm`}>
+        <button type="button" onClick={() => look()} disabled={state === 'looking'} className={`${dark} px-4 py-2 text-sm`}>
           {state === 'looking' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-          {state === 'looking' ? (isAr ? 'نبحث عنه…' : 'Looking for it…') : state === 'away' ? (isAr ? 'حاول ثانية' : 'Try again') : (isAr ? 'افتح القارئ' : 'Open the reader')}
+          {state === 'looking' ? (isAr ? 'نبحث عنه…' : 'Looking for it…') : state === 'away' || state === 'old' ? (isAr ? 'حاول ثانية' : 'Try again') : (isAr ? 'افتح القارئ' : 'Open the reader')}
         </button>
         <a href={READER_URL} target="_blank" rel="noopener noreferrer" className={`${light} px-4 py-2 text-sm`}>
           <ExternalLink className="h-4 w-4" /> {isAr ? 'في صفحة وحده' : 'In its own tab'}

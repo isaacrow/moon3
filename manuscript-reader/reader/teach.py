@@ -18,7 +18,7 @@ import numpy as np
 
 from . import index, library
 from .align import locate
-from .harvest import PAGES, page_crops
+from .harvest import PAGES, page_crops, page_lines, pictures
 from .pack import PACK, small
 from .text import MARKS, clean, distance, skeleton, visual
 
@@ -279,8 +279,8 @@ def add_line(key, path, points, height=None):
     """points: along the foot of the writing, in page coordinates. -> number of the new line, its picture"""
     from kraken.containers import BaselineLine, Segmentation
     from .core import crop_lines, open_page
-    d = json.loads((PAGES / f"{key}.json").read_text(encoding="utf-8"))
-    blob = (PAGES / f"{key}.bin").read_bytes()
+    blob = pictures(key)
+    d = page_lines(key)
     W, H = d["size"]
     P = sorted((min(W - 1, max(0, int(x))), min(H - 1, max(0, int(y)))) for x, y in points)
     if len(P) < 2 or P[-1][0] - P[0][0] < W * .01:
@@ -304,9 +304,10 @@ def add_line(key, path, points, height=None):
 
 
 def hide_line(key, n, hidden=True):
-    d = json.loads((PAGES / f"{key}.json").read_text(encoding="utf-8"))
+    blob = pictures(key)
+    d = page_lines(key)
     d["lines"][n]["hidden"] = bool(hidden)
-    write_page(key, d, (PAGES / f"{key}.bin").read_bytes())
+    write_page(key, d, blob)
 
 
 # ---------------------------------------------------------------- lessons for one manuscript

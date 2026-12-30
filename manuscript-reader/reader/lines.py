@@ -4,7 +4,7 @@ Following the curves of the writing is slow work for one processor core (3 of th
 helpers work side by side. They end by themselves after two idle minutes. When the graphics card fails inside one,
 only that helper ends; a new one reads the page again, and the app never notices.
 """
-from . import ROOT
+from . import QUIET, ROOT
 import json
 import queue
 import subprocess
@@ -108,7 +108,7 @@ class Ahead:
                         try:
                             if p is None or p.poll() is not None:
                                 p = subprocess.Popen([sys.executable, "-X", "utf8", "-W", "ignore", "-m", "reader.lines"], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                                     stderr=subprocess.DEVNULL, text=True, encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW)
+                                                     stderr=subprocess.DEVNULL, text=True, encoding="utf-8", creationflags=QUIET)
                             p.stdin.write(json.dumps([key, path, self.how() if j["how"] is None else j["how"]]) + "\n")
                             p.stdin.flush()
                             while (l := p.stdout.readline()) and not l.startswith("##"):

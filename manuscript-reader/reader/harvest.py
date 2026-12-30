@@ -10,11 +10,13 @@ import json
 import os
 import multiprocessing as mp
 import random
+import threading
 import time
 
 from .catalog import records
 
 PAGES = ROOT / "data/pages"
+_cutting = threading.Lock()
 
 
 def _worker(q, done):
@@ -86,11 +88,52 @@ def find_lines(workers, limit):
             print(f"{n}/{len(jobs)} pages  {lines} lines  {r:.2f}s/page  {r * (len(jobs) - n) / 60:.0f} min left  failed {len(bad)} {bad[-1:]}", flush=True)
 
 
+def page_lines(key):
+    """Where the lines of a page are, without their pictures"""
+    return json.loads((PAGES / f"{key}.json").read_text(encoding="utf-8"))
+
+
+def cut_again(key):
+    """The pictures of the lines, made from the photo and the known places. A copy without the .bin files (tools/cloud.py) needs this once a page."""
+    from kraken.containers import BaselineLine, Segmentation
+    from PIL import Image
+    from . import here
+    from .core import crop_lines, open_page
+    from .pack import small
+    d, blob = page_lines(key), b""
+    im = open_page(here(d["path"]))
+    W, H = d["size"]
+    if im.size != (W, H):
+        im = im.resize((W, H))
+    for l in d["lines"]:
+        got = crop_lines(im, Segmentation(type="baselines", imagename="", text_direction="horizontal-rl", script_detection=False, regions={}, line_orders=[],
+                                          lines=[BaselineLine(id="l", baseline=[tuple(p) for p in l["base"]], boundary=[tuple(p) for p in l["poly"]])]))
+        c = got[0][0] if got else Image.new("L", (max(8, l["cw"]), 48), 255)
+        j, w = small(c)
+        l.update(o=len(blob), s=len(j), w=w, cw=c.width)
+        blob += j
+    # the .bin comes last: once it is there, the two belong together
+    for name, data in ((f"{key}.json", json.dumps(d).encode()), (f"{key}.bin", blob)):
+        t = PAGES / f"{name}.{os.getpid()}.{threading.get_ident()}"
+        t.write_bytes(data)
+        t.replace(PAGES / name)
+    return d
+
+
+def pictures(key):
+    """All line pictures of a page in one piece"""
+    if not (PAGES / f"{key}.bin").exists():
+        with _cutting:
+            if not (PAGES / f"{key}.bin").exists():
+                cut_again(key)
+    return (PAGES / f"{key}.bin").read_bytes()
+
+
 def page_crops(key):
     import io
     from PIL import Image
-    d = json.loads((PAGES / f"{key}.json").read_text(encoding="utf-8"))
-    b = (PAGES / f"{key}.bin").read_bytes()
+    b = pictures(key)
+    d = page_lines(key)
     raw = [b[l["o"]:l["o"] + l["s"]] for l in d["lines"]]
     return d, raw, [Image.open(io.BytesIO(x)).convert("L") for x in raw]
 

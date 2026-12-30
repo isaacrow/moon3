@@ -5,7 +5,7 @@
 - The bot answers one person only: the one who opened the pairing link shown in the app.
 - The bot's token is kept in data/outside.json, locked with this Windows account, and is never shown again.
 """
-from . import ROOT
+from . import QUIET, ROOT, WINDOWS
 import base64
 import hmac
 import json
@@ -20,6 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+CLOUD = os.environ.get("READER_CLOUD")                            # the address of a rented machine (RunPod); empty on the PC
 FILE, DOOR = ROOT / "data/outside.json", int(os.environ.get("READER_PORT", 8790)) + 1
 API = "https://api.telegram.org"
 MOST = 20_000_000                                                   # Telegram gives a bot no larger file
@@ -32,6 +33,8 @@ _run = dict(gen=0, proc=None, code=None, watch=[])
 # ---------------------------------------------------------------- what is kept
 def _dpapi(data, lock):
     """Locks or opens a secret with the signed-in Windows account"""
+    if not WINDOWS:
+        raise ValueError("Discord and Telegram are set up on the PC, not on a rented machine.")
     import ctypes
     from ctypes import wintypes
 
@@ -279,7 +282,7 @@ def tunnel(gen):
         conf = ROOT / "data/tunnel.yml"                             # an empty one: a tunnel set up for something else must not get in the way
         conf.write_text("")
         p = subprocess.Popen([program(), "tunnel", "--config", str(conf), "--no-autoupdate", "--url", f"http://127.0.0.1:{DOOR}"], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", creationflags=QUIET)
         _run["proc"] = p
         _tie(p)
         if gen != _run["gen"]:
@@ -345,6 +348,18 @@ def _tell(gen):
 
 
 # ---------------------------------------------------------------- on, off, and who may come in
+def own_key():
+    """On a rented machine the address stays the same, so the key does too. Delete data/cloud.key for a new one."""
+    f = ROOT / "data/cloud.key"
+    if not f.exists():
+        with open(os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as h:
+            h.write(secrets.token_urlsafe(32))
+    k = f.read_text().strip()
+    if len(k) < 32:
+        raise SystemExit("data/cloud.key is too short. Delete it and start again.")
+    return k
+
+
 def restart():
     with _lock:
         _run["gen"] += 1
@@ -353,6 +368,8 @@ def restart():
         if p and p.poll() is None:
             p.kill()
         now.update(url=None, key=None, state="off", error=None, bot=None)
+        if CLOUD:
+            return now.update(url=CLOUD.rstrip("/"), key=own_key(), state="on")
         if not kept().get("on"):
             return
         if program():
@@ -387,7 +404,7 @@ CLOSED = ("/api/share", "/api/name", "/api/start", "/api/stopjob", "/api/night",
 
 def admit(path, host, origin, cookie):
     """-> "in", "enter" (came with the whole link: gets the cookie) or "no" """
-    if not now["url"] or not now["key"] or host != urllib.parse.urlparse(now["url"]).netloc:
+    if not now["url"] or not now["key"] or not CLOUD and host != urllib.parse.urlparse(now["url"]).netloc:   # RunPod may hand on another name; the key decides
         return "no"
     if origin and origin != now["url"]:
         return "no"

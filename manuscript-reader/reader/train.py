@@ -255,7 +255,7 @@ def main():
                 pick += random.choices(pools[s], k=int(left * size[s] / sum(size.values())))
             yield from batches(flat, a.budget, pick)
 
-    dl = DataLoader(ds, batch_sampler=endless(), collate_fn=collate, num_workers=5, pin_memory=True, prefetch_factor=4)
+    dl = DataLoader(ds, batch_sampler=endless(), collate_fn=collate, num_workers=2, pin_memory=True, prefetch_factor=4)          # five helpers ran Windows out of memory
     for x, ws, y, yl, _ in dl:
         if spent is not None:                           # the clock starts when data flows
             t0, last, kept, spent = time.time() - spent, time.time(), time.time(), None

@@ -311,7 +311,7 @@ function CatalogApp() {
     view: (v, tab) => {
       navigate(VIEW_MODES.includes(v as ViewMode) ? (v as ViewMode) : 'dashboard', undefined, false, tab);
       // The desk reads its tab from the address; tell an open desk it changed.
-      if (v === 'desk' || v === 'acq' || v === 'lists') window.dispatchEvent(new PopStateEvent('popstate'));
+      if (v === 'desk' || v === 'acq' || v === 'lists' || v === 'manuscripts') window.dispatchEvent(new PopStateEvent('popstate'));
     },
     newRecord: () => chooseNewRecord(false),
     marcEditor: () => chooseNewRecord(true),
@@ -470,7 +470,7 @@ function CatalogApp() {
     case 'manuscripts':
       screen = withNav(
         <ErrorBoundary fallbackTitle="Manuscripts" onReset={toDashboard}>
-          <ManuscriptsPage isAr={isAr} />
+          <ManuscriptsPage isAr={isAr} onDraft={(record, title) => { setNewChoice(null); openInEditor(record, title); }} />
         </ErrorBoundary>,
         'liquid-glass-spatial-canvas min-h-screen py-2'
       );

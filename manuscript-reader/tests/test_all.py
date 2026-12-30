@@ -786,6 +786,158 @@ def test_program_loads():
     assert "/opening.js" in (ROOT / "app/index.html").read_text(encoding="utf-8")
 
 
+def test_old_dictionaries():
+    from reader import lexicon as L
+    assert dict(L.bare("والكتاب"))["كتاب"] == 1 and "نسخ" in dict(L.pattern("منسوخ")) and L._holds("قال", "قول")
+    if L.DB.exists():
+        F = lambda r: r.replace("ي", "و").replace("ا", "و")
+        hit = [F(L.roots(w)[0][0]) == F(r) for w, r in (p.split() for p in L.KNOWN.split("|")) if L.roots(w)]
+        assert sum(hit) >= 54, sum(hit)
+        m = L.look("المنطق")
+        assert m["roots"][0]["root"] == "نطق" and m["terms"]
+        assert not L.look("xyz")["roots"]
+
+
+def test_hadith_is_found_in_misread_words():
+    from reader import finds, hadith
+    if not hadith.ready():
+        return
+    s = "قال سألت الضامة عن رجل ثم إني تارك فيكم الثقلين كتاب الله وعترني أهل بيني فإنهما لن يفترقا حتى يردا علي الحوض وهذا كلام آخر"
+    f = hadith.look(s.split())
+    assert f and f[0]["err"] < .2 and "عترتي" in f[0]["text"].replace("وعترتي", "عترتي"), f
+    assert not hadith.look("الحمد لله رب العالمين والصلاة والسلام على خير خلقه محمد وآله الطاهرين أجمعين وسلم تسليما كثيرا".split())
+    q = finds.look([dict(n=1, text="قل هو الله أحد الله الصمد لم يلد ولم يولد ولم يكن له كفوا أحد")])
+    assert q["verses"] and not q["sayings"]                          # a verse is a verse, though hadith books quote it
+
+
+def test_discover():
+    from reader import discover as d
+    assert d.hijri("1169 هـ. = [1755]") == (1169, 1169) and d.hijri("[بين 1100-1199 هـ. = 1688-1785]") == (1100, 1199) and d.hijri("[تاريخ الانتاج غير محدد]") is None
+    assert d.year(1169) == (1755, 1756) and 1169 in d.year(1755, False) and d.year(1) == (622, 623)
+    assert d.abjad("بِسْمِ اللهِ الرَّحْمٰنِ الرَّحِيمِ")["total"] == 786 and d.abjad("خراب")["total"] == 803
+    M = d.load()["M"]
+    cat = {r: dict(author="") for r in M}
+    o = d.overview(cat)
+    assert sum(t[1] for t in o["time"]) + o["wide"] == o["dated"] <= o["all"] == len(M)
+    y, n, _ = max(o["time"], key=lambda t: t[1])
+    assert len(d.between(y, y + 24, cat)) == n                       # a bar shows as many as it counts
+    p = d.people(role="copyist", limit=1)["people"][0]
+    assert len(d.person(p["id"], cat)["roles"]["copyist"]) == p["n"]["copyist"]
+    w = d.works(limit=1)["works"][0]
+    assert sum(len(g["ids"]) for L in d.work(w["id"], cat)["links"].values() for g in L) == w["n"]
+
+
+def test_two_readers_side_by_side():
+    from reader import two
+    a, b = two.words("الحمد لله المحسود بنعمته", "الحمد لله المحمود بنعمته")
+    assert [w for w, d in a if d] == ["المحسود"] and [w for w, d in b if d] == ["المحمود"]
+    a, b = two.words("علي بن ابراهيم", "على بن إبراهيم عن")             # spelling alone is no difference
+    assert [d for _, d in a] == [False] * 3 and b[3] == ["عن", True]
+    assert two.words("", "كتاب") == ([], [["كتاب", True]])
+
+
+def test_rented_machine():
+    """tools/cloud.py and cloud/start.sh: the key alone opens the door, nothing private travels, no Windows part is asked for"""
+    import sys
+    from reader import outside
+    sys.path.insert(0, str(ROOT / "tools"))
+    import cloud
+    keep = dict(outside.now), outside.CLOUD
+    try:
+        outside.CLOUD = "https://abc-8791.proxy.runpod.net"
+        outside.now.update(url=outside.CLOUD, key="K" * 43)
+        ok, ask = "mr=" + "K" * 43, outside.admit
+        assert ask("/k/" + "K" * 43, "anything", None, None) == "enter" and ask("/", "anything", outside.CLOUD, ok) == "in"
+        for bad in (("/", "x", None, None), ("/k/no", "x", None, None), ("/", "x", "https://evil.example", ok), ("/api/start", "x", outside.CLOUD, ok), ("/api/share", "x", None, ok)):
+            assert ask(*bad) == "no", bad
+    finally:
+        outside.now.update(keep[0])
+        outside.CLOUD = keep[1]
+    to = [str(b).replace("\\", "/") for _, b in cloud.plan()]
+    assert not any(x.endswith(("outside.json", "tunnel.yml", "cloud.key", ".exe", ".whl", ".pdf")) or x.startswith(("backups/", "tmp/", "runs/", "python/", "models/ollama")) for x in to)
+    for need in ("reader/server.py", "data/readings.db", "data/two.json", "models/mine/best.pt", "models/mine/big.pt", "models/phoenix/model.mlmodel", "pics/all_manuscripts.jsonl", "app/index.html"):
+        assert need in to, need
+    for f in (ROOT / "reader").glob("*.py"):
+        assert f.name == "__init__.py" or "CREATE_NO_WINDOW" not in f.read_text(encoding="utf-8"), f.name
+
+
+def test_line_pictures_made_again():
+    """Without the .bin file a page gets its line pictures back from the photo"""
+    import shutil
+    from reader import harvest as h
+    old, new = h.PAGES, Path(tempfile.mkdtemp())
+    k = sorted(f.stem for f in old.glob("*.bin"))[3]
+    want = h.page_crops(k)[2]
+    shutil.copy(old / f"{k}.json", new)
+    try:
+        h.PAGES = new
+        got = h.page_crops(k)[2]
+        assert [i.size for i in got] == [i.size for i in want] and (new / f"{k}.bin").exists()
+        assert max(np.abs(np.asarray(a, int) - np.asarray(b, int)).mean() for a, b in zip(got, want)) < 8
+    finally:
+        h.PAGES = old
+
+
+
+def test_linked_catalogue():
+    """Records as BIBFRAME: the four ways of writing say the same, and what a program found is kept apart"""
+    import xml.etree.ElementTree as X
+    from reader import bibframe as b
+    r = dict(folder_name="X1", source_url="https://example.org/1", call_number="MS1", bib_id="1", fields=[
+        dict(tag="008", control=True, value="                                   ara d"), dict(tag="245", subfields=[["a", "كتاب \"الماء\" /"], ["c", "تأليف <زيد> & عمرو."]]),
+        dict(tag="100", subfields=[["a", "زيد،"], ["d", "توفي 300،"], ["e", "مؤلف."]]), dict(tag="700", subfields=[["a", "عمرو،"], ["e", "ناسخ."]]), dict(tag="336", subfields=[["b", "txt"]])])
+    G = [b.record(r, [dict(kind="verse", what="2:255", name="البقرة 255", page="X1"), dict(kind="person", what="z", name="بكر", page="X1")])]
+    n = len(G[0].t)
+    assert n == len(b.nt(G).splitlines()) == sum(len(d) for d in X.fromstring(b.rdf(G)))
+    assert n == sum(len(v) for d in json.loads(b.jsonld(G))["@graph"] for k, v in d.items() if k != "@id")
+    T = b.nt(G)
+    assert "relators/aut" in T and "relators/scr" in T and "languages/ara" in T and 'كتاب \\"الماء\\"' in T
+    notes = [s for s, p, o in G[0].t if p.endswith("#hasTarget")]
+    assert len(notes) == 2 and not any(s in notes for s, p, o in G[0].t if "bibframe" in p)
+    copy = next(o for s, p, o in G[0].t if s.endswith("#Instance") and p.endswith("/contribution"))
+    assert any(s == copy and o.endswith("relators/scr") for s, p, o in G[0].t)        # the copyist belongs to the copy, not to the work
+
+
+def test_summary_form():
+    """What the model wrote is kept only where it names a line of the page, and nothing is said twice"""
+    from reader import wise
+    d = dict(topic="الماء", summary="تتحدث الصفحة عن طهارة الماء وأحكامه.", points=[dict(text="الماء كله طاهر حتى يعلم أنه قذر", line=3), dict(text="الماء كله طاهر حتى يعلم قذره", line=4), dict(text="حد الكر ستمائة رطل عندهم", line=99)])
+    a = wise.told(json.dumps(d), {3, 4})
+    assert [p["lines"] for p in a["points"]] == [[3]] and not a["unclear"]
+    assert wise.told('{"topic": "cut', {1})["unclear"]
+
+
+def test_tafsir_and_links():
+    from reader import links, tafsir
+    if tafsir.DB.exists():
+        x = tafsir.look(24, 35)
+        assert x and all(len(t["text"].split()) <= 110 and t["a"] <= 35 <= t["b"] for t in x)   # an excerpt, never the book
+        assert tafsir.look(200, 1) == []
+    if links.ready():
+        L = links.near("126596_MS60")
+        assert L and all(m != "126596_MS60" and .45 <= s <= 1.01 for m, s in L) and links.near("nothing") == []
+
+
+def test_moon_door():
+    """The door for mooon.site opens to Moon alone, and to its own addresses alone"""
+    from reader import moon
+    assert moon.may("https://mooon.site", "/moon/hello") and moon.may("https://www.mooon.site", "/moon/page")
+    for origin, path in (("https://mooon.site", "/api/jobs"), ("https://mooon.site", "/"), ("https://mooon.site.evil.com", "/moon/hello"), ("http://mooon.site", "/moon/hello"), ("https://evil.com", "/moon/hello"), ("null", "/moon/hello"), ("", "/api/jobs")):
+        assert not moon.may(origin, path), (origin, path)
+
+
+def test_guide_finds_the_lines():
+    """The cursor gives the model the lines a question is about, and asks for names only when they are wanted"""
+    import re
+    from reader import guide
+    L = [(i, f"كلام عام في السطر {i}") for i in range(1, 90)]
+    L[69] = (70, "كل ماء طاهر حتى يعلم أنه قذر")
+    got = guide.around(L, "متى يكون الماء طاهرا؟")
+    assert any(n == 70 for n, _ in got) and len(got) < len(L)
+    assert [n for n, _ in got] == sorted(n for n, _ in got)
+    assert re.search(guide.LIST, "ما الآيات المذكورة هنا؟") and not re.search(guide.LIST, "كم حجم الكر؟")
+
+
 if __name__ == "__main__":
     random.seed(0)
     for n, f in list(globals().items()):
