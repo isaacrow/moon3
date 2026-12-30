@@ -8,7 +8,7 @@ import re
 import sys
 
 VERSION = 1                                                          # raised when Moon needs something new from the reader
-SITES = {"https://mooon.site", "https://www.mooon.site", "http://localhost:5199"}      # the last: Moon's own copy on this computer
+SITES = {"https://mooon.site", "https://www.mooon.site"}
 
 
 def trial():
@@ -21,6 +21,12 @@ def trial():
     return " ".join(x for x in a if re.fullmatch(r"https://[a-z0-9-]+\.trycloudflare\.com", x))
 
 
+def here(origin):
+    """Moon's own copy on this computer, where tools/together.py is set up to open one"""
+    from . import ROOT
+    return origin == "http://localhost:5199" and (ROOT / "data/together.json").exists()
+
+
 def _server():
     """The server that is running: started as a program it is __main__, and importing it again would load everything twice"""
     m = sys.modules.get("__main__")
@@ -31,7 +37,7 @@ def _server():
 
 
 def may(origin, path):
-    return (origin in SITES or bool(origin) and origin in trial().split()) and path.split("?")[0].startswith("/moon/")
+    return (origin in SITES or bool(origin) and (here(origin) or origin in trial().split())) and path.split("?")[0].startswith("/moon/")
 
 
 def record(key):
