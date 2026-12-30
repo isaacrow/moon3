@@ -938,6 +938,128 @@ def test_guide_finds_the_lines():
     assert re.search(guide.LIST, "ما الآيات المذكورة هنا؟") and not re.search(guide.LIST, "كم حجم الكر؟")
 
 
+def test_visual_shortcut():
+    """Turning Arabic round letter by letter is the same as the slow way; anything else still takes the slow way"""
+    from kraken.lib.functional_im_transforms import text_reorder
+    from reader.text import visual
+    for x in ("بسم الله الرحمن الرحيم", "", "لا إله إلا الله", "سنة 1235 هـ", "(باب) في الماء", "abc كتاب", "قال: نعم", "گفت پیغمبر چه"):
+        assert visual(x) == text_reorder(x, base_dir="R"), x
+
+
+def test_letters_keep_their_places():
+    """When a word is mended, the other letters stay where they were and the new ones share the room"""
+    from reader.text import visual
+    from reader.together import fit
+    old, new = "قال ثلاثن رجلا", "قال ثلاثين رجلا"
+    ch = [[c, i * 10, i * 10 + 9, .9] for i, c in enumerate(visual(old))]
+    assert fit(ch, old, old) is ch
+    got = fit(ch, old, new)
+    assert "".join(c[0] for c in got) == visual(new)
+    assert got[0] == ch[0] and got[-1] == ch[-1]
+    assert all(a[1] <= b[1] and a[1] <= a[2] for a, b in zip(got, got[1:]))
+    assert [c for c in fit([], "", "")] == []
+
+
+def test_mending_needs_the_ink():
+    """A word that is in no book gives way to one the ink bears; a sound word and a word far from the ink stay"""
+    from reader import lore, together
+    if not lore.ready():
+        return
+    import torch
+    from reader.text import visual
+
+    class Codec:
+        c2l = {c: [i + 1] for i, c in enumerate(" ابتثجحخدذرزسشصضطظعغفقكلمنهويةىأإآؤئء")}
+    size = len(Codec.c2l) + 1
+
+    def ink(text, also=()):                                          # frames that show this text; also: (place, letter, how strongly)
+        v = visual(text)
+        p = torch.full((3 * len(v) + 1, size), 1e-6)
+        p[:, 0] = 1.
+        for i, c in enumerate(v):
+            p[3 * i + 1, 0], p[3 * i + 1, Codec.c2l[c][0]] = 1e-4, .9
+        for place, c, how in also:
+            p[3 * place + 1, Codec.c2l[c][0]] = how
+        return (p / p.sum(1, keepdim=True)).log()
+    said = "قال رسول الله صلى الله علبه وسلم"
+    at = visual(said).index("ب")
+    got, did = together.mend(said, [ink(said, [(at, "ي", .3)])], Codec)
+    assert did == [("علبه", "عليه")] and got == "قال رسول الله صلى الله عليه وسلم", (got, did)
+    assert together.mend(said, [ink(said)], Codec)[1] == []          # the ink shows nothing but the letter as it was read
+    fine = "الحمد لله رب العالمين"
+    assert together.mend(fine, [ink(fine)], Codec) == (fine, [])
+
+
+def test_earlier_text_is_kept():
+    """Reading again keeps the text as it was, and says which words were mended"""
+    import tempfile
+    from pathlib import Path
+    from PIL import Image
+    from reader import again, index, together
+
+    class R:
+        name = "x"
+        steps = staticmethod(lambda im: 10)
+    was = index.DB, again.BEFORE
+    d = tempfile.mkdtemp()
+    try:
+        index.DB, again.BEFORE = Path(d) / "r.db", Path(d) / "b.db"
+        c, b, im = index.connect(), again.before(), [Image.new("L", (90, 30))]
+        index.save(c, R, "p", im, [("ثلاثن", .5, [["ا", 0, 1, .5]])])
+        again.keep(c, b, "p")
+        new = together.Reading([("ثلاثين", .6, [["ا", 0, 1, .5]])])
+        new.changes = [[("ثلاثن", "ثلاثين")]]
+        index.save(c, R, "p", im, new, True)
+        again.keep(c, b, "p")                                        # a second time does not cover the first record
+        assert again.earlier("p") == {0: ("ثلاثن", .5)} and again.earlier("q") == {}
+        assert c.execute("select n,was,now from mended").fetchall() == [(0, "ثلاثن", "ثلاثين")]
+        assert c.execute("select model from page").fetchone()[0].endswith("++") and again.todo(c, "x") == []
+        c.close(), b.close()
+    finally:
+        index.DB, again.BEFORE = was
+
+
+def test_lines_grow_to_their_ink():
+    """A line cut short grows as far as its writing goes, stops at its neighbour, and only counts when the reader agrees"""
+    import numpy as np
+    from PIL import Image, ImageDraw
+    from reader import wider
+    im = Image.new("L", (900, 300), 225)
+    g = ImageDraw.Draw(im)
+    for x in range(100, 800, 14):                                    # strokes from 100 to 800
+        g.line([(x, 120), (x + 5, 150)], fill=30, width=5)
+    box = lambda a, b: dict(poly=[[a, 110], [b, 110], [b, 160], [a, 160]], base=[[a, 150], [b, 150]])
+    got = wider.page(im, [box(200, 740)])[0]
+    X = [p[0] for p in got["poly"]]
+    assert min(X) < 115 and 785 < max(X) < 840, (min(X), max(X))
+    assert [p[0] for p in got["base"]] == sorted(p[0] for p in got["base"])
+    assert wider.page(im, [box(80, 830)]) == {}                      # already whole
+    two = wider.page(im, [box(100, 400), box(430, 810)])
+    assert all(max(p[0] for p in two[n]["poly"]) <= 430 for n in two if n == 0)
+    ch = lambda t, p: [[c, i, i, p] for i, c in enumerate(t[::-1])]
+    old = ("كتاب الطهارة", .9, ch("كتاب الطهارة", .9))
+    more = "هذا كتاب الطهارة"
+    assert wider.better(old, (more, .9, ch(more, .9))) and not wider.better(old, (more, .5, ch(more, .5)))
+    assert not wider.better(old, old) and not wider.better(old, ("شيء آخر بعيد عنه تماما", .9, ch("شيء آخر بعيد عنه تماما", .9)))
+
+
+def test_hard_letters_get_more_turns():
+    from reader import confused
+    n, bad, mix = confused.count([("بيت", "تيت"), ("باب", "باب")])
+    assert n["ب"] == 3 and bad["ب"] == 1 and mix[("ب", "ت")] == 1
+    r = {"ا": .02, "ل": .02, "غ": .2, "ز": .15}
+    assert confused.weight("غزغز", r) > confused.weight("الغز", r) > confused.weight("الال", r) >= .5
+    assert confused.weight("غز", {}) == 1
+
+
+def test_rereading_steps_aside():
+    """The re-reading never works at the same time as another program on the graphics card"""
+    from reader import again
+    busy, naps = iter([90, 60, 10]), []
+    assert again.others(lambda: next(busy), naps.append) == 2 and len(naps) == 2
+    assert again.others(lambda: 0, naps.append) == 0 and len(naps) == 2
+
+
 if __name__ == "__main__":
     random.seed(0)
     for n, f in list(globals().items()):

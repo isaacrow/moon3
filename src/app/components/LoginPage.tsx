@@ -436,6 +436,7 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
 
               {/* Metallic Paint Logo Canvas */}
               <div
+                data-moon-logo
                 style={{ width: 420, maxWidth: '85vw', aspectRatio: '1 / 1' }}
                 className="relative flex items-center justify-center my-2 pointer-events-auto"
               >
@@ -511,6 +512,7 @@ export function LoginPage({ onLanguageChange, currentLanguage }: LoginPageProps)
             >
               {/* Moon Logo Jewel */}
               <div
+                data-moon-logo={showOpeningAnimation ? undefined : ''}
                 className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-xl overflow-hidden shrink-0 flex items-center justify-center shadow-[0_2px_10px_rgba(0,0,0,0.1)] border border-white/90"
                 style={{
                   background: 'linear-gradient(135deg, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0.55) 100%)',

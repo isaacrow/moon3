@@ -27,6 +27,7 @@ import { SavedRecord, searchRecords, deleteRecord, type RecordSearchFilters, typ
 import { BIBFRAMERecord } from '../types/bibframe';
 import '../../styles/glassmorphism.css';
 import { ReaderSearchHits } from './reader/ReaderInMoon';
+import { LibrarySearchHits } from './library/LibrarySearchHits';
 import { toBibframeJsonLdString } from '../../services/bibframeNormalizer';
 
 const PAGE_SIZE = 50;
@@ -52,9 +53,10 @@ const FILTER_LABELS: Record<keyof RecordSearchFilters, { en: string; ar: string;
 interface SearchPageProps {
   onLoadRecord: (record: BIBFRAMERecord) => void;
   onNewRecord: () => void;
+  onDraft?: (record: any, title: string) => void;
 }
 
-export function SearchPage({ onLoadRecord, onNewRecord }: SearchPageProps) {
+export function SearchPage({ onLoadRecord, onNewRecord, onDraft }: SearchPageProps) {
   const { t, i18n } = useTranslation();
   const lang: 'en' | 'ar' = i18n.language === 'ar' ? 'ar' : 'en';
   const [query, setQuery] = useState('');
@@ -399,6 +401,7 @@ export function SearchPage({ onLoadRecord, onNewRecord }: SearchPageProps) {
         </div>
 
         <ReaderSearchHits query={query} isAr={lang === 'ar'} />
+        <LibrarySearchHits query={query} isAr={lang === 'ar'} onDraft={onDraft} />
 
         {/* Results Grid */}
         {results.length === 0 ? (

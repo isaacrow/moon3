@@ -433,7 +433,7 @@ export default function WolfMoon({
             copies: copies.map((c) => copyToNode(c, uriSet.instance)),
             expression: enableExpression ? graphStore.getNode(uriSet.expression) || undefined : undefined,
             adminMetadata: graphStore.getNode(uriSet.admin) || undefined,
-            metadata: { storageId: storageIdRef.current, recordId, uriSet, marcSource, ...(readerLink ? { manuscriptReader: readerLink } : {}), createdAt: initialRecord?.metadata?.createdAt } as any,
+            metadata: { storageId: storageIdRef.current, recordId, uriSet, marcSource, ...(readerLink ? { manuscriptReader: readerLink } : {}), ...((initialRecord?.metadata as any)?.pdfLibrary ? { pdfLibrary: (initialRecord?.metadata as any).pdfLibrary } : {}), createdAt: initialRecord?.metadata?.createdAt } as any,
           },
           title: recordTitle,
           savedAt: new Date().toISOString(),
@@ -1333,7 +1333,7 @@ export default function WolfMoon({
           catalogingInterface: "Wolf Moon",
           resourceType: `Wolf Moon (${template.name})`,
           templateId: selectedTemplate, recordId, uriSet, license: licence, marcSource,
-          ...(readerLink ? { manuscriptReader: readerLink } : {}),
+          ...(readerLink ? { manuscriptReader: readerLink } : {}), ...((initialRecord?.metadata as any)?.pdfLibrary ? { pdfLibrary: (initialRecord?.metadata as any).pdfLibrary } : {}),
           // The kind of material chosen when the record was started (kept through later saves).
           ...(materialChoice || ((initialRecord?.metadata as any)?.materialType ? {
             materialType: (initialRecord?.metadata as any).materialType,
@@ -1675,7 +1675,7 @@ export default function WolfMoon({
             )}
             <div className="flex items-center gap-2 shrink-0">
               <div className="relative flex items-center justify-center">
-                <img src={moonLogoWhite} alt="Moon Logo" className="h-7 w-auto object-contain drop-shadow-lg" />
+                <img src={moonLogoWhite} alt="Moon Logo" data-moon-logo className="h-7 w-auto object-contain drop-shadow-lg" />
               </div>
               <h1 className="text-base font-black tracking-tight flex items-center gap-1.5 text-white">
                 <span>MOON</span>

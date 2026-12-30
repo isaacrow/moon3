@@ -4,17 +4,23 @@ import { BookOpenText, Check, Loader2, Plus, ScanText, Sparkles } from 'lucide-r
 import { reader, thumbUrl, useReader, type About, type ReaderBook, type ReaderHit, type ReaderPage } from '../../utils/manuscriptReader';
 import { readerOffers, withOffer, type Offer } from '../../../services/readerRecord';
 import { dark, light } from '../CirculationDesk';
-import { Hit } from './ReaderRoom';
 
 /** Moon's own address of a reader page; other screens open it in a new tab, so nothing unsaved is lost. */
-export function moonPageUrl(key: string, words = ''): string {
-  const u = new URL('../manuscripts/', window.location.href);
-  u.searchParams.set('tab', 'reader');
+export function moonPageUrl(key: string): string {
+  const u = new URL('../reader/', window.location.href);
   if (key) u.searchParams.set('ms', key);
-  if (words) u.searchParams.set('words', words);
   return u.href;
 }
 const openPage = (key: string) => window.open(moonPageUrl(key), '_blank', 'noopener');
+
+function Hit({ hit, onOpen }: { hit: ReaderHit; onOpen: (key: string) => void }) {
+  return (
+    <button type="button" onClick={() => onOpen(hit.key)} className="w-full p-2.5 rounded-xl bg-white/70 hover:bg-white text-start cursor-pointer">
+      <span dir="rtl" lang="ar" className="text-sm leading-loose text-slate-900 line-clamp-2">{hit.text}</span>
+      <span dir="auto" className="text-xs text-slate-700 line-clamp-1">{[hit.title, hit.call].filter(Boolean).join(' · ')}</span>
+    </button>
+  );
+}
 
 /** Under Moon's own search: the same words on the manuscript pages. Nothing is shown where there is no reader. */
 export function ReaderSearchHits({ query, isAr }: { query: string; isAr: boolean }) {
@@ -34,7 +40,6 @@ export function ReaderSearchHits({ query, isAr }: { query: string; isAr: boolean
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="flex items-center gap-2 font-black text-slate-900"><ScanText className="h-5 w-5" /> {isAr ? 'في صفحات المخطوطات' : 'On the manuscript pages'}</h2>
         <span className="text-sm text-slate-700">{isAr ? `${hits.pages.toLocaleString('ar-EG')} صفحة` : `${hits.pages.toLocaleString('en-GB')} pages`}</span>
-        <a className={`${light} ms-auto px-3 py-1.5 text-xs`} href={moonPageUrl('', q)}>{isAr ? 'كلها' : 'All of them'}</a>
       </div>
       <ul className="mt-3 grid gap-2 md:grid-cols-2">{hits.lines.slice(0, 6).map((h, i) => <li key={i}><Hit hit={h} onOpen={openPage} /></li>)}</ul>
     </section>

@@ -69,6 +69,7 @@ def crop_lines(im, seg):
 
 class Recognizer:
     """Phoenix, or your own fine-tuned copy of it."""
+    room = 20000                                                     # widths of the lines read at once, added up; less where the card is shared
 
     def __init__(self, weights=None, dev=None):
         from kraken.models.loaders import load_models
@@ -158,7 +159,7 @@ class Recognizer:
         order = sorted(range(len(ts)), key=lambda i: ts[i].shape[1])
         groups, cur = [], []
         for i in order:                                     # narrow first; stay well inside the card's memory
-            if cur and (len(cur) >= bs or ts[i].shape[1] * (len(cur) + 1) > 20000):
+            if cur and (len(cur) >= bs or ts[i].shape[1] * (len(cur) + 1) > self.room):
                 groups.append(cur)
                 cur = []
             cur.append(i)

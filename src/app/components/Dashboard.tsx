@@ -36,7 +36,7 @@ import {
   Zap,
   Search,
   Library,
-  Moon, Orbit, Undo2, Download, Users, Code2, ScrollText} from 'lucide-react';
+  Moon, Orbit, Undo2, Download, Users, Code2, ScrollText, BookOpen, ScanText } from 'lucide-react';
 import moonLogoWhite from '../../assets/white.png';
 import '../../styles/glassmorphism.css';
 import { readAppWallpaper, saveAppWallpaper, nextAppWallpaper, type AppWallpaper } from '../utils/appWallpaper';
@@ -344,6 +344,28 @@ Each is a real edition from Open Library; its author is linked to Wikidata, LC a
       gradient: 'from-amber-600 via-orange-600 to-rose-700',
       iconBg: 'from-amber-400 to-orange-600'
     }] : []),
+    // Two programs on their owner's computer, each a project of its own. They open whole, in their own designs.
+    ...(isSuperAdmin ? [{
+      id: 'reader',
+      label: isAr ? 'قارئ المخطوطات' : 'MANUSCRIPT READER',
+      description: isAr
+        ? 'اقرأ صور المخطوطات وحللها وافتحها تسجيلات، مع مؤشر ذكي يشرح الصفحة'
+        : 'Read manuscript photos, analyse them and open them as records, with a smart cursor that explains the page',
+      icon: ScanText,
+      action: 'reader',
+      gradient: 'from-slate-700 via-slate-800 to-indigo-900',
+      iconBg: 'from-slate-500 to-indigo-700'
+    }, {
+      id: 'pdf-library',
+      label: isAr ? 'مكتبة الكتب' : 'PDF LIBRARY',
+      description: isAr
+        ? 'ابحث في كتبك المصورة واسألها، وانظر الصفحة التي جاء منها الجواب'
+        : 'Search your PDF books, ask them, and see the page each answer came from',
+      icon: BookOpen,
+      action: 'pdf-library',
+      gradient: 'from-teal-700 via-cyan-700 to-sky-800',
+      iconBg: 'from-teal-400 to-cyan-600'
+    }] : []),
   ];
 
   const formatTimestamp = (date: Date) => {
@@ -614,6 +636,7 @@ Each is a real edition from Open Library; its author is linked to Wikidata, LC a
               return (
                 <button
                   key={action.id}
+                  data-app={action.id}
                   onClick={() => {
                     // The MARC 21 card opens the editor on its MARC 21 tab (once; Moon otherwise opens in BIBFRAME).
                     if (action.action === 'wolf-moon-marc') {

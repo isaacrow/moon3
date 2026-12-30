@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { incipit, readerDraft, readerOffers, recordClues, withOffer } from '../src/services/readerRecord';
-import { lastEvent, readerAnswers, readerLinkOf, READER_VERSION, type ReaderFacts, type ReaderLine } from '../src/app/utils/manuscriptReader';
+import { keyFrom, lastEvent, readerAnswers, readerLinkOf, READER_VERSION, type ReaderFacts, type ReaderLine } from '../src/app/utils/manuscriptReader';
 import { buildW3CJsonLd } from '../src/services/w3cJsonLdBuilder';
 
 const rec = {
@@ -64,4 +64,14 @@ test('the reader\'s door lets in Moon only, and only at its own addresses', () =
   const sites = [...door.match(/^SITES = \{(.+)\}/m)![1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(sites, ['https://mooon.site', 'https://www.mooon.site']);
   assert.match(door, /startswith\("\/moon\/"\)/);
+});
+
+test('Moon follows the page open in the reader, and takes nothing else from its messages', () => {
+  assert.equal(keyFrom({ moonReader: '1_MS1.2' }), '1_MS1.2');
+  assert.equal(keyFrom({ moonReader: '' }), '');
+  assert.equal(keyFrom({ moonReader: '../x?y=<b>' }), '');
+  assert.equal(keyFrom({ other: 1 }), null);
+  assert.equal(keyFrom(null), null);
+  const app = readFileSync(new URL('../manuscript-reader/app/app.js', import.meta.url), 'utf8');
+  assert.match(app, /postMessage\(\{moonReader:/);
 });

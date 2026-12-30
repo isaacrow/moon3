@@ -63,10 +63,21 @@ def choose(L, w):
     return max(range(len(L)), key=lambda i: L[i][3] + w[0] * L[i][4] + w[1] * L[i][5])
 
 
+def both(rec):
+    from . import together
+    return together.fits(rec)
+
+
 def read(rec, crops, bs=16):
-    """Like Recognizer.read, slower and with fewer mistakes."""
+    """Like Recognizer.read, slower and with fewer mistakes. Both readers look, if both are here and this is no lesson on one hand."""
     if not crops:
         return []
+    from . import together
+    if together.fits(rec):
+        try:
+            return together.read(crops, 8, rec=rec)
+        except (torch.cuda.OutOfMemoryError, MemoryError):           # the card is busy with something else: the way with one reader needs less
+            torch.cuda.empty_cache()
     quiet.hold()
     w = weights()
     return [L[choose(L, w)][:3] for L in proposals(rec, crops, bs)]
@@ -94,7 +105,8 @@ DOUBT = .8
 
 def page(rec, key, ims, always=False):
     """Reads a page; if the reader doubts it, reads it again carefully. -> (lines, was it read carefully)"""
-    if not always:
+    from . import together
+    if not always and not together.fits(rec):
         out = rec.read(ims, 16)
         p = [p for t, p, _ in out if len(t) > 5]
         if not p or sum(p) / len(p) >= DOUBT:
@@ -112,7 +124,7 @@ def doubtful(most=.8):
     os.environ.pop("READER_BACKGROUND", None)                       # this step is what training waits for
     rec, c, t, n = open_reader(), index.connect(), time.time(), 0
     now = index.stamp(rec)
-    todo = c.execute("select page from page where conf<? and model<>? order by conf", (most, now + "+")).fetchall()
+    todo = c.execute("select page from page where conf<? and model not in (?,?) order by conf", (most, now + "+", now + "++")).fetchall()
     print(len(todo), "doubtful pages", flush=True)
     for k, in todo:
         quiet.please(45)

@@ -147,3 +147,10 @@ export function useReader() {
 
 /** Which reader page a Moon record came from, kept in the record's own metadata. */
 export const readerLinkOf = (record: any): ReaderLink | null => (record?.metadata?.manuscriptReader?.key ? record.metadata.manuscriptReader : null);
+
+/** The manuscript a message from the reader names; '' when it shows another of its screens, null when it is no such message. */
+export function keyFrom(data: unknown): string | null {
+  const at = (data as { moonReader?: unknown } | null)?.moonReader;
+  if (typeof at !== 'string') return null;
+  return /^[\w.~-]{1,120}$/.test(at) ? at : '';
+}

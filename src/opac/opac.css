@@ -461,6 +461,8 @@ details.panel[open] > summary svg { transform: rotate(180deg); }
   view-transition-name: nav-pill;
 }
 
+/* The same movement to and from Moon's own screens (src/styles/travel.css), with the logo gliding between the two. */
+[data-moon-logo] { view-transition-name: moon-logo; }
 ::view-transition-old(root) { animation: page-out 0.24s ease-in both; }
 ::view-transition-new(root) { animation: page-in 0.46s var(--ease-out) 0.06s both; }
 ::view-transition-group(*) { animation-duration: 0.5s; animation-timing-function: var(--ease-out); }

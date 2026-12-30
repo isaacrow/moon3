@@ -468,7 +468,8 @@ export const OpacEntrancePreloader: React.FC<OpacEntrancePreloaderProps> = ({
   }, [finishAndDismiss]);
 
   useEffect(() => {
-    runAnimation();
+    // Coming from the dashboard or the sign-in screen, the logo has just glided here: no second entrance.
+    if ((window as { moonArriving?: boolean }).moonArriving) finishAndDismiss(); else runAnimation();
 
     const handleReplay = () => {
       setIsDismissed(false);
@@ -483,7 +484,7 @@ export const OpacEntrancePreloader: React.FC<OpacEntrancePreloaderProps> = ({
         timelineRef.current.kill();
       }
     };
-  }, [runAnimation]);
+  }, [runAnimation, finishAndDismiss]);
 
   return (
     <>

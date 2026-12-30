@@ -44,6 +44,9 @@ def letters(key, R, how=""):
     if R.get("is") != (f, now):
         R.clear()
         R.update({"is": (f, now), "rec": open_reader(f if f.exists() else None)})
+    if how != "plain" and f == BEST_MODEL and careful.both(R["rec"]):
+        from . import wider
+        wider.apply(key)
     ims = page_crops(key)[2]
     out, was = (R["rec"].read(ims, 16), False) if how == "plain" else careful.page(R["rec"], key, ims, how == "careful")
     c = index.connect()

@@ -101,7 +101,8 @@ def read(key, first=True):
         l.update(**({"w": [w[:4] for w in W], "part": l["n"] in half} if l["fixed"] else {}), **({"tips": tips} if tips else {}))
     r = CAT[key]
     return dict(**brief(key), size=d["size"], lines=lines, opening=r["opening"], heldback=r["split"] != "train",
-                hand=_hand(key), objects=objects.get(key, r["file"], d), model="your reader, after its own lesson on this hand" if got[0].startswith("hand") else "your trained reader" if got[0].startswith("best") else "Phoenix, not yet trained on your pages", careful=got[0].endswith("+"),
+                hand=_hand(key), objects=objects.get(key, r["file"], d), model="your reader, after its own lesson on this hand" if got[0].startswith("hand") else "your trained reader" if got[0].startswith("best") else "Phoenix, not yet trained on your pages", careful=got[0].endswith("+"), both=got[0].endswith("++"),
+                mended=[list(x) for x in c.execute("select n,was,now from mended where page=? order by n", (key,))],
                 hidden=[n for n, l in enumerate(d["lines"]) if l.get("hidden")], lessons=len(teach.lessons(teach.group(key)[1])), leaves=len(teach.group(key)[1]))
 
 
