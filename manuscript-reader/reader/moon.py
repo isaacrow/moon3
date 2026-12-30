@@ -40,6 +40,22 @@ def may(origin, path):
     return (origin in SITES or bool(origin) and (here(origin) or origin in trial().split())) and path.split("?")[0].startswith("/moon/")
 
 
+def outside_links(f):
+    from . import authority, bibframe
+    S = f.get("subfields") or []
+    if any(k in "01" for k, _ in S):
+        return []
+    one = lambda k: bibframe.tidy(bibframe.one(S, k))
+    if f["tag"] in ("100", "700", "600") and one("a") and not one("t"):
+        same = authority.person(one("a"), one("d"))[1]
+        return [["0", u] for u in same if "id.loc.gov" in u] + [["1", u] for u in same if "wikidata" in u]
+    if f["tag"] == "650":
+        L = [bibframe.tidy(v).rstrip(". ") for k, v in S if k in "avxyz" and bibframe.tidy(v)]
+        near, u = authority.subject(L)[1:3] if L else (None, None)
+        return [["0", u]] if near == "=" else []                      # only the very same heading; a wider one would say too much
+    return []
+
+
 def record(key):
     """The catalogue record with its MARC fields, as Moon's own MARC reader takes them"""
     from . import bibframe
@@ -48,6 +64,8 @@ def record(key):
     if not r:
         raise ValueError("This page is not in the catalogue yet, so there is no record to export.")
     F = [dict(tag=f["tag"], data=f["value"]) if f.get("control") else dict(tag=f["tag"], ind1=f.get("ind1") or " ", ind2=f.get("ind2") or " ", subfields=[[a, b] for a, b in f["subfields"] if b]) for f in r["fields"]]
+    for f in F:                                                      # who and what it is elsewhere travels along: $0 the Library of Congress, $1 Wikidata
+        f.get("subfields", []).extend(outside_links(f))
     return dict(key=server.known(key), leader=r.get("leader") or "00000ntm a2200000 i 4500", fields=F, url=r.get("source_url"), call=r.get("call_number"))
 
 

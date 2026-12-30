@@ -7,13 +7,15 @@ import json
 import re
 import sys
 import time
+from collections import Counter
 from urllib.parse import quote
 from xml.sax.saxutils import escape, quoteattr
 
-from . import ROOT
+from . import ROOT, authority
 
 NS = dict(bf="http://id.loc.gov/ontologies/bibframe/", rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#", rdfs="http://www.w3.org/2000/01/rdf-schema#", xsd="http://www.w3.org/2001/XMLSchema#",
-          oa="http://www.w3.org/ns/oa#", dcterms="http://purl.org/dc/terms/", schema="http://schema.org/", prov="http://www.w3.org/ns/prov#")
+          oa="http://www.w3.org/ns/oa#", dcterms="http://purl.org/dc/terms/", schema="http://schema.org/", prov="http://www.w3.org/ns/prov#",
+          madsrdf="http://www.loc.gov/mads/rdf/v1#", owl="http://www.w3.org/2002/07/owl#")
 LOC = "http://id.loc.gov/vocabulary/"
 KINDS = ("ttl", "jsonld", "rdf", "nt")
 ROLE = (("ناسخ", "scr"), ("مؤلف", "aut"), ("مترجم", "trl"), ("شارح", "cwt"), ("محش", "ann"), ("مالك", "fmo"), ("واقف", "dnr"), ("مصحح", "crr"), ("خطاط", "cll"), ("جامع", "com"))
@@ -53,6 +55,27 @@ class Graph:
             self.add(o, "rdfs:label", lit(label))
         for k, v in more.items():
             self.add(o, "bf:" + k, v)
+        return o
+
+    def person(self, s, p, name, more, dates, kind="Person"):
+        """Someone who is one and the same through the whole catalogue, tied to who they are in the world"""
+        o, same = authority.person(name, dates)
+        self.add(s, p, o)
+        self.kind(o, "bf:" + kind)
+        if not any(a == o and b == NS["rdfs"] + "label" for a, b, _ in self.t):
+            self.add(o, "rdfs:label", lit("، ".join(x for x in (name, more, dates) if x)))
+        for u in same:
+            self.add(o, "owl:sameAs" if "wikidata" in u else "madsrdf:hasExactExternalAuthority", u)
+        return o
+
+    def about(self, s, parts, kind="Topic"):
+        o, near, u, name = authority.subject(parts)
+        self.add(s, "bf:subject", o)
+        self.kind(o, "bf:" + kind)
+        self.add(o, "rdfs:label", lit("--".join(parts)))
+        if u:
+            self.add(o, "madsrdf:" + {"=": "hasExactExternalAuthority", "~": "hasCloseExternalAuthority", "<": "hasBroaderExternalAuthority"}[near], u)
+            self.add(u, "rdfs:label", lit(name, "en"))
         return o
 
     def kind(self, s, k):
@@ -98,15 +121,17 @@ def record(r, found=None):
     for _, s in fields(r, "246"):
         g.node(W, "bf:title", "VariantTitle", mainTitle=lit(tidy(one(s, "a")))) if tidy(one(s, "a")) else None
     fixed = next((f["value"] for f in r["fields"] if f["tag"] == "008"), "")
-    if re.fullmatch(r"[a-z]{3}", fixed[-5:-2] or ""):
-        g.add(W, "bf:language", LOC + "languages/" + fixed[-5:-2])
+    spoken = [v[i:i + 3] for _, s in fields(r, "041") for k, v in s if k in "abh" and re.fullmatch(r"(ara|per|ota|tur|urd|eng|fre|lat|heb|syr|pre)+", v or "") for i in range(0, len(v), 3) if k != "h"]
+    if m := re.search(r"(?:^|[^a-z])(ara|per|ota|tur|urd|mul)(?= |$)", fixed[-9:]):      # some records lost a letter or two on the way
+        spoken.insert(0, m[1])
+    for l in dict.fromkeys("fre" if l == "pre" else l for l in spoken):
+        g.add(W, "bf:language", LOC + "languages/" + l)
     for tag, s in fields(r, "100", "700", "600", "110", "710"):
         name = tidy(one(s, "a"))
         if not name:
             continue
         said, kind = one(s, "e") or "", "Organization" if tag[1:] == "10" else "Person"
         dates, more = tidy(one(s, "d")), tidy(one(s, "c"))
-        label = "، ".join(x for x in (name, more, dates) if x)
         t = tidy(one(s, "t"))
         if t and tag != "100":                                       # another work: what this one explains, translates or answers
             how = tidy(one(s, "i")) or "related work"
@@ -115,24 +140,24 @@ def record(r, found=None):
             w = g.node(o, "bf:associatedResource", "Work", t)
             g.node(w, "bf:title", "Title", mainTitle=lit(t))
             c = g.node(w, "bf:contribution", "Contribution")
-            g.node(c, "bf:agent", kind, label)
+            g.person(c, "bf:agent", name, more, dates, kind)
         elif tag == "600":
-            g.node(W, "bf:subject", kind, label)
+            g.person(W, "bf:subject", name, more, dates, kind)
         else:
             code = next((c for a, c in ROLE if a in said), "aut" if tag == "100" else None)
             on = I if code in ("scr", "cll") else T if code in ("fmo", "dnr") else W       # who copied it belongs to this copy, not to the work
             c = g.node(on, "bf:contribution", "Contribution")
             if tag == "100":
                 g.kind(c, "bf:PrimaryContribution")
-            g.node(c, "bf:agent", kind, label)
+            g.person(c, "bf:agent", name, more, dates, kind)
             if code:
                 g.add(c, "bf:role", LOC + "relators/" + code)
             elif said:
                 g.node(c, "bf:role", "Role", tidy(said).rstrip("."))
-    for _, s in fields(r, "650", "651"):
-        L = [tidy(v).rstrip(".") for k, v in s if k in "avxyz" and tidy(v)]
+    for tag, s in fields(r, "650", "651", "630"):
+        L = [re.sub(r"[\u200e\u200f]", "", tidy(v)).rstrip(". ") for k, v in s if k in "avxyznp" and tidy(v)]
         if L:
-            g.node(W, "bf:subject", "Topic", "--".join(L))
+            g.about(W, L, {"651": "Place", "630": "Work"}.get(tag, "Topic"))
     for _, s in fields(r, "655"):
         g.node(W, "bf:genreForm", "GenreForm", tidy(one(s, "a")).rstrip(".")) if tidy(one(s, "a")) else None
     for _, s in fields(r, "050"):
@@ -153,7 +178,9 @@ def record(r, found=None):
         g.add(I, "bf:dimensions", lit(tidy(one(s, "c"))) if one(s, "c") else None)
     for _, s in fields(r, "340"):
         if tidy(one(s, "a")):
-            g.node(I, "bf:baseMaterial", "BaseMaterial", tidy(one(s, "a")))
+            m = g.node(I, "bf:baseMaterial", "BaseMaterial", tidy(one(s, "a")))
+            if "ورق" in one(s, "a"):
+                g.add(m, "madsrdf:hasBroaderExternalAuthority", LOC + "mmaterial/pap")
         for k in "cgd":
             if tidy(one(s, k)):
                 g.node(I, "bf:note", "Note", tidy(one(s, k)))
@@ -164,12 +191,19 @@ def record(r, found=None):
     c = next((one(s, "a") for _, s in fields(r, "098", "099", "090") if one(s, "a")), r.get("call_number"))
     if c:
         g.node(T, "bf:identifiedBy", "ShelfMark", **{}) and g.add(f"{g.base}ShelfMark-{g.n}", "rdf:value", lit(c, ""))
+    for _, s in fields(r, "949"):
+        if len(tidy(one(s, "a")).rstrip(".")) > 3 and not re.search(r"\d", one(s, "a")):
+            who = tidy(one(s, "a")).rstrip(". ")
+            g.person(T, "bf:heldBy", "مكتبة العتبة العباسية المقدسة" if re.search("العتبة ا?لعباس", who) else who, "", "", "Organization")
+            break
     g.add(T, "bf:electronicLocator", r.get("source_url"))
     a = g.node(I, "bf:adminMetadata", "AdminMetadata")
     g.node(a, "bf:identifiedBy", "Local")
     g.add(f"{g.base}Local-{g.n}", "rdf:value", lit(r.get("bib_id") or r["folder_name"], ""))
     s = next((s for _, s in fields(r, "040")), [])
-    if one(s, "a"):
+    if one(s, "a") == "IQ-KaCCS":                                    # the shrine's cataloguing centre has its own entry in Washington
+        g.add(a, "bf:assigner", LOC + "organizations/iqkaccs")
+    elif one(s, "a"):
         g.node(a, "bf:assigner", "Agent", one(s, "a"))
     if one(s, "e") == "rda":
         g.add(a, "bf:descriptionConventions", LOC + "descriptionConventions/rda")
@@ -275,13 +309,40 @@ def whole(to):
     return n
 
 
+def tally(G):
+    """What is tied to the world outside, over all records"""
+    c, seen, tied = Counter(), {k: set() for k in ("person", "subject")}, {k: set() for k in ("person", "subject")}
+    P = NS["bf"] + "Person"
+    for g in G:
+        kind = {s: o for s, p, o in g.t if p == NS["rdf"] + "type" and s.startswith("urn:uuid:")}
+        out = {s for s, p, o in g.t if s.startswith("urn:uuid:") and (p == NS["owl"] + "sameAs" or "ExternalAuthority" in p)}
+        for s, p, o in g.t:
+            if p == NS["owl"] + "sameAs" or "ExternalAuthority" in p:
+                c["wikidata" if "wikidata" in o else "viaf" if "viaf" in o else "lc names" if "/names/" in o else "lc subjects" if "/subjects/" in o else "lc other"] += 1
+            elif isinstance(o, str) and not isinstance(o, Lit) and o.startswith(LOC):
+                c["lc vocabulary"] += 1
+            if p in (NS["bf"] + "agent", NS["bf"] + "subject") and o in kind:
+                k = "person" if kind[o] == P else "subject" if p.endswith("subject") else None
+                if k:
+                    seen[k].add(o)
+                    c[k + " mentions"] += 1
+                    if o in out:
+                        tied[k].add(o)
+                        c[k + " mentions tied"] += 1
+        c["records"] += 1
+        c["records tied by a person or subject"] += bool(out)
+        c["records with any outside link"] += any(not isinstance(o, Lit) and re.match(r"http://(id\.loc|www\.wikidata|viaf)", o) and not o.startswith(NS["bf"]) for _, _, o in g.t)
+    return dict(c, **{k + "s": len(v) for k, v in seen.items()}, **{k + "s tied": len(v) for k, v in tied.items()})
+
+
 def check():
     import xml.etree.ElementTree as X
     t, n, bad = time.time(), 0, []
     line = re.compile(r'<[^<>"{}|^`\\\s]+> <[^<>"{}|^`\\\s]+> (?:<[^<>"{}|^`\\\s]+>|"(?:[^"\\\n\r]|\\.)*"(?:@[a-z]+)?) \.')
-    L = list(rows())
+    L, whole_ = list(rows()), []
     for r in L:
         G = [record(r, found(r["folder_name"]))]
+        whole_ += G
         k = len(G[0].t)
         n += k
         N = nt(G).splitlines()
@@ -291,6 +352,9 @@ def check():
         if not same or not all(line.fullmatch(l) for l in N) or not any(p == NS["bf"] + "title" for _, p, _ in G[0].t):
             bad.append(r["folder_name"])
     print(len(L), "records", n, "statements; wrong:", len(bad), bad[:8], round(time.time() - t), "s")
+    T = tally(whole_)
+    (authority.D / "tally.json").write_text(json.dumps(T, indent=1), encoding="utf-8")
+    print(T)
 
 
 if __name__ == "__main__":

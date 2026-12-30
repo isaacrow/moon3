@@ -898,6 +898,24 @@ def test_linked_catalogue():
     assert any(s == copy and o.endswith("relators/scr") for s, p, o in G[0].t)        # the copyist belongs to the copy, not to the work
 
 
+def test_real_links():
+    """A person is tied to the outside only when name, father and year agree; one person has one address in every record"""
+    from reader import authority as a, bibframe as b
+    assert a.years("602-676 هجري.") == [(1205, 1206), (1277, 1278)] and a.years("توفي 329 هجري")[0] is None and a.years("")[1] is None
+    hilli = dict(names=["المحقق الحلي", "جعفر بن الحسن بن يحيى الحلي"], born=[(1205, 9)], died=[(1277, 11)], lc=["n1"], viaf=["2"])
+    x = dict(name="المحقق الحلي، جعفر بن الحسن بن يحيى", dates="602-676 هجري.", n=1)
+    assert a.match(dict(k=x), dict(Q1=hilli)) == dict(k="Q1")
+    for wrong in (dict(x, dates="502-576 هجري"), dict(x, dates=""), dict(x, name="المحقق الحلي، الحسن بن جعفر بن يحيى", dates="توفي 676 هجري")):
+        assert not a.match(dict(k=wrong), dict(Q1=hilli)), wrong
+    assert not a.match(dict(k=x), dict(Q1=hilli, Q2=hilli))                                 # two who fit as well: nobody
+    assert a.person("الطوسي، محمد بن الحسن", "385-460 هجري")[0] == a.person("الطوسى، محمد بن الحسن", "385-460 هجري.")[0] != a.person("الطوسي، محمد بن الحسن", "")[0]
+    r = dict(folder_name="X1", source_url="https://example.org/1", fields=[dict(tag="245", subfields=[["a", "كتاب"]]), dict(tag="041", subfields=[["a", "ara"], ["a", "per"], ["h", "tur"]]),
+             dict(tag="650", subfields=[["a", "اللغة العربية"], ["x", "نحو"], ["v", "مخطوطات."]]), dict(tag="630", subfields=[["a", "القرآن"], ["v", "مخطوطات"]]), dict(tag="650", subfields=[["a", "المنطق"], ["x", "شعر"]])])
+    T = b.nt([b.record(r)])
+    assert "languages/per" in T and "languages/tur" not in T and "names/n79046204" in T
+    assert "hasExactExternalAuthority> <http://id.loc.gov/authorities/subjects/" in T and "hasBroaderExternalAuthority> <http://id.loc.gov/authorities/subjects/" in T
+
+
 def test_summary_form():
     """What the model wrote is kept only where it names a line of the page, and nothing is said twice"""
     from reader import wise

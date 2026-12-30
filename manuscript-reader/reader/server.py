@@ -705,7 +705,7 @@ def linked_data(key, kind):
     if kind == "zip":
         f = ROOT / "cache/catalogue-bibframe.zip"
         from .catalog import PICS
-        new = max(x.stat().st_mtime for x in (PICS / "all_manuscripts.jsonl", ROOT / "data/links.db", ROOT / "reader/bibframe.py") if x.exists())
+        new = max(x.stat().st_mtime for x in (PICS / "all_manuscripts.jsonl", ROOT / "data/links.db", ROOT / "reader/bibframe.py", *(ROOT / "data/authority").glob("*.*")) if x.exists())
         with _whole:
             if not f.exists() or f.stat().st_mtime < new:
                 bibframe.whole(f.with_suffix(".part"))
