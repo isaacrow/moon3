@@ -16,7 +16,7 @@
  *
  * Rows are read per library, up to ROW_CAP of each kind; a result says when the cap was reached.
  */
-import { Hono } from "npm:hono";
+import { Hono } from "npm:hono@4.13.28";
 import { getClient } from "./db.tsx";
 import { getSession, libraryOf } from "./accountRoutes.tsx";
 import { copiesIn } from "./circulation.tsx";

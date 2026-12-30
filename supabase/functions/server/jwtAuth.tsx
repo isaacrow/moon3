@@ -7,7 +7,7 @@
  */
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { Context } from "npm:hono";
+import { Context } from "npm:hono@4.13.28";
 import * as multiTenant from "./multiTenant.tsx";
 
 export interface JWTPayload {

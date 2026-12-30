@@ -16,7 +16,7 @@
  * MOON_ADMIN_PASSWORD secret.
  */
 import { setActor } from "./db.tsx";
-import { Hono } from "npm:hono";
+import { Hono } from "npm:hono@4.13.28";
 import * as kv from "./kv_store.tsx";
 import {
   afterWrongTry, clientAddress, hashPassword, inviteKey, inviteProblem, invitePublic, LIMITS, lockedFor, lockMessage,

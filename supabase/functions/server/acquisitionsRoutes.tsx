@@ -15,7 +15,7 @@
  *   POST   /acq/claims {orderIds, note?}  records a claim sent to the vendor for each of these orders
  *   GET    /acq/eresources                  public: the databases and e-journals readers can open (title and link only)
  */
-import { Hono } from "npm:hono";
+import { Hono } from "npm:hono@4.13.28";
 import { getClient } from "./db.tsx";
 import { getSession, libraryOf } from "./accountRoutes.tsx";
 import { ACQ_KINDS, readEntry, nextOrderNumber, fundStatus, lateIssues, endingSoon, readReceipt, firstInstanceId, receiptRows, lateOrders, type AcqKind } from "./acquisitions.tsx";

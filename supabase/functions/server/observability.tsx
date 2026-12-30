@@ -12,7 +12,7 @@
 
 import * as db from "./db.tsx";
 const kv = { set: db.kvSet, get: db.kvGet, del: db.kvDel, getByPrefix: db.kvGetByPrefix };
-import { Context } from "npm:hono";
+import { Context } from "npm:hono@4.13.28";
 
 export interface AuditLogEntry {
   id: string;

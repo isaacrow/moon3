@@ -7,7 +7,7 @@
  * returns unified results tagged with their source origin.
  *
  * Providers:
- *   - InternalKVProvider   (4 KV prefixes — local catalog)
+ *   - InternalProvider     (Moon's published records)
  *   - LOCProvider          (Library of Congress id.loc.gov)
  *   - VIAFProvider         (Virtual International Authority File)
  *   - OpenLibraryProvider  (Open Library / Internet Archive)
@@ -29,6 +29,8 @@
  */
 
 import * as db from "./db.tsx";
+import { listPublishedRecords } from "./recordStore.tsx";
+import { publishedDocument } from "./linkedData.tsx";
 const kv = { set: db.kvSet, get: db.kvGet, del: db.kvDel, getByPrefix: db.kvGetByPrefix };
 
 // ===================== TYPES =====================
@@ -261,89 +263,39 @@ export interface DiscoveryProvider {
   isEnabled(): boolean;
 }
 
-// ===================== INTERNAL KV PROVIDER =====================
+// ===================== INTERNAL PROVIDER =====================
 
-export class InternalKVProvider implements DiscoveryProvider {
+const IMPORTED = 'moon:record:imported-';
+const fromImported = (raw: any): NormalizedRecord | null => {
+  try {
+    const p = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!p?.id || !p.importedFrom) return null;
+    return { id: p.id, title: p.title || '', document: p.document, createdAt: p.metadata?.created || '', updatedAt: p.metadata?.modified || '', status: 'imported', cataloger: '', resourceType: p.resourceType || 'Work', source: 'internal' };
+  } catch { return null; }
+};
+/** A copy brought in from an outside source (importToLocal), by its id. */
+export async function getImportedRecord(id: string): Promise<NormalizedRecord | null> {
+  return id.startsWith('imported-') ? fromImported(await kv.get(`moon:record:${id}`)) : null;
+}
+
+/**
+ * Moon's own records, as anyone may see them: the published ones, and copies brought in from outside sources.
+ * Discovery asks for no sign-in, so drafts and records waiting for review are never here, nor who catalogued a record.
+ */
+export class InternalProvider implements DiscoveryProvider {
   id: SourceId = "internal";
 
   isEnabled() { return true; }
 
   async search(_query: string, _limit = 50): Promise<NormalizedRecord[]> {
-    // Fetch from ALL 4 record storage systems in parallel
-    const [moonRecords, apiRecords, inlineRecords, engineRecords] = await Promise.all([
-      kv.getByPrefix('moon:record:'),
-      kv.getByPrefix('record:bibframe:record:'),
-      kv.getByPrefix('bibframe:record:'),
-      kv.getByPrefix('moon-engine:record:'),
-    ]);
-
-    const records: NormalizedRecord[] = [];
-    const seenIds = new Set<string>();
-
-    const process = (
-      rawList: any[],
-      extractor: (parsed: any) => Partial<NormalizedRecord>
-    ) => {
-      for (const raw of rawList) {
-        try {
-          const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-          if (!parsed?.id || seenIds.has(parsed.id)) continue;
-          seenIds.add(parsed.id);
-          records.push({
-            id: parsed.id,
-            title: '',
-            document: null,
-            createdAt: '',
-            updatedAt: '',
-            status: 'draft',
-            cataloger: '',
-            resourceType: 'Work',
-            source: 'internal',
-            ...extractor(parsed),
-          });
-        } catch { continue; }
-      }
-    };
-
-    // moon:record:*
-    process(moonRecords, (p) => ({
-      title: p.title || '',
-      document: p.document,
-      createdAt: p.metadata?.created || p.createdAt || '',
-      updatedAt: p.metadata?.modified || p.updatedAt || '',
-      status: p.metadata?.status || p.status || 'draft',
-      cataloger: p.metadata?.creator || '',
-      resourceType: p.resourceType || 'Work',
-    }));
-
-    // record:bibframe:record:*
-    process(apiRecords, (p) => ({
-      title: p.title || '',
-      document: p.graphJson || p.document,
-      createdAt: p.createdAt || '',
-      updatedAt: p.updatedAt || '',
-      status: p.status || 'draft',
-      cataloger: p.createdBy || p.lastModifiedBy || '',
-      resourceType: p.resourceType || 'Work',
-    }));
-
-    // bibframe:record:*
-    process(inlineRecords, (p) => ({
-      title: p.title || '',
-      document: p.document,
-      createdAt: p.saved || '',
-      updatedAt: p.saved || '',
-    }));
-
-    // moon-engine:record:*
-    process(engineRecords, (p) => ({
-      title: p.title || '',
-      document: p.document,
-      createdAt: p.saved || '',
-      updatedAt: p.saved || '',
-    }));
-
-    return records;
+    const [published, imported] = await Promise.all([listPublishedRecords(), kv.getByPrefix(IMPORTED)]);
+    return [
+      ...published.map((r): NormalizedRecord => ({
+        id: r.id, title: r.title, document: publishedDocument(r), createdAt: r.createdAt || '', updatedAt: r.saved || '',
+        status: 'published', cataloger: '', resourceType: 'Work', source: 'internal',
+      })),
+      ...imported.map(fromImported).filter((r: NormalizedRecord | null): r is NormalizedRecord => !!r),
+    ];
   }
 }
 
@@ -2475,7 +2427,7 @@ export class ShareVDEProvider implements DiscoveryProvider {
 // ===================== REGISTRY =====================
 
 const PROVIDERS: DiscoveryProvider[] = [
-  new InternalKVProvider(),
+  new InternalProvider(),
   new LOCProvider(),
   new VIAFProvider(),
   new OpenLibraryProvider(),
@@ -2546,7 +2498,7 @@ export async function federatedSearch(
  * Get only internal records (backward-compatible with old getAllNormalizedRecords)
  */
 export async function getInternalRecords(): Promise<NormalizedRecord[]> {
-  const provider = new InternalKVProvider();
+  const provider = new InternalProvider();
   return provider.search('');
 }
 

@@ -19,7 +19,7 @@
  *   GET  /circulation/external  PUT (reviewer) the library's own loan system (FOLIO or Koha), when it lends there
  *   GET  /circulation/availability/:recordId  public: which copies of a book are out, and until when
  */
-import { Hono } from "npm:hono";
+import { Hono } from "npm:hono@4.13.28";
 import * as kv from "./kv_store.tsx";
 import { getClient } from "./db.tsx";
 import { getSession, libraryOf } from "./accountRoutes.tsx";

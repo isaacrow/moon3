@@ -7,7 +7,7 @@
  *   GET /manuscripts/search?q=&library=&subject=&language=&page=   one page of 50, with the total
  *   GET /manuscripts/:id                                      one manuscript with all its source fields
  */
-import { Hono } from "npm:hono";
+import { Hono } from "npm:hono@4.13.28";
 import { getClient } from "./db.tsx";
 import { getSession, canSeeManuscripts } from "./accountRoutes.tsx";
 

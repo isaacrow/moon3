@@ -12,6 +12,8 @@ Newest first. Each line names the pull request that made the change.
 - What readers do, day by day, for the Super Admin; a clear way from the catalogue to the editor. (#233, #234, #235)
 - Asteroid Belt sign-in page. (#230, #231, #232)
 - A work's address also works by its record id. (#229)
+- Safety: the early record API (/api/records), which had no sign-in check and which nothing used, is removed; every package with a known weakness is updated (vite, axios, i18next, js-yaml, tar and others).
+- Safety: the discovery search and /ld/resource no longer give out drafts or records waiting for review; they show published records only, and never who catalogued them. Their Turtle and N-Triples now come from the same code as Moon's public addresses.
 
 ## November 2026
 
