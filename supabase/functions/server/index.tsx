@@ -5331,6 +5331,7 @@ app.route('/make-server-49c0e13c', manuscriptsRoutes);
 // 🌐 OPEN LINKED DATA — Content Negotiation & Public Endpoints
 // ═══════════════════════════════════════════════════════════
 
+import { contributorsOf, languagesOf, subjectsOf } from "./discoveryFields.tsx";
 import { getInternalRecords, getImportedRecord, getSourceMetadata, importToLocal } from "./discoveryProviders.tsx";
 
 /**
@@ -5396,15 +5397,10 @@ app.get("/make-server-49c0e13c/ld/stats", async (c) => {
         if (types.some((t: string) => t?.includes('Work'))) stats.works++;
         if (types.some((t: string) => t?.includes('Instance'))) stats.instances++;
         if (types.some((t: string) => t?.includes('Item'))) stats.items++;
-        const lang = node['bf:language'] || node['http://id.loc.gov/ontologies/bibframe/language'];
-        if (lang) stats.languages.add(typeof lang === 'object' ? lang['@id'] : lang);
-        if (types.some((t: string) => t?.includes('Contribution'))) {
-          const agent = node['bf:agent'] || node['http://id.loc.gov/ontologies/bibframe/agent'];
-          if (agent) stats.contributors.add(typeof agent === 'object' ? (agent['rdfs:label'] || agent['@id']) : agent);
-        }
-        const subj = node['bf:subject'] || node['http://id.loc.gov/ontologies/bibframe/subject'];
-        if (subj) stats.subjects.add(typeof subj === 'object' ? (subj['rdfs:label'] || subj['@id']) : subj);
       }
+      languagesOf(doc).forEach((l) => stats.languages.add(l.uri));
+      contributorsOf(doc).forEach((a) => stats.contributors.add(a.uri));
+      subjectsOf(doc).forEach((s) => stats.subjects.add(s.uri));
     }
     return c.json({ totalRecords: stats.totalRecords, works: stats.works, instances: stats.instances,
       items: stats.items, uniqueLanguages: stats.languages.size, uniqueContributors: stats.contributors.size,
