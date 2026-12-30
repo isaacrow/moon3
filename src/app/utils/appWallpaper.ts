@@ -40,9 +40,9 @@ export function readLoginWallpaper(): LoginWallpaper {
     if (stored === 'topography' || stored === 'asteroid' || stored === 'spline') {
       return stored;
     }
-    return 'topography';
+    return 'asteroid';
   } catch {
-    return 'topography';
+    return 'asteroid';
   }
 }
 
