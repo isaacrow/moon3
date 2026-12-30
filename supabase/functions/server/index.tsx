@@ -5331,138 +5331,40 @@ app.route('/make-server-49c0e13c', manuscriptsRoutes);
 // 🌐 OPEN LINKED DATA — Content Negotiation & Public Endpoints
 // ═══════════════════════════════════════════════════════════
 
-import { toTurtle as rdfToTurtle } from "./rdfExporter.tsx";
-import { getInternalRecords, getSourceMetadata, importToLocal } from "./discoveryProviders.tsx";
+import { getInternalRecords, getImportedRecord, getSourceMetadata, importToLocal } from "./discoveryProviders.tsx";
 
-// Helper: resolve a record from ANY storage system
-async function resolveRecordById(id: string): Promise<{ record: any; document: any } | null> {
-  // Try moon:record: prefix first
-  let recordStr = await kv.get(`moon:record:${id}`);
-  if (recordStr) {
-    const record = typeof recordStr === 'string' ? JSON.parse(recordStr) : recordStr;
-    return { record, document: record.document || record };
-  }
-  // Try record: prefix (recordService format — key is record:bibframe:record:<uuid>)
-  recordStr = await kv.get(`record:${id}`);
-  if (recordStr) {
-    const record = typeof recordStr === 'string' ? JSON.parse(recordStr) : recordStr;
-    return { record, document: record.graphJson || record.document || record };
-  }
-  // Try bibframe:record: prefix (inline routes format)
-  recordStr = await kv.get(`bibframe:record:${id}`);
-  if (recordStr) {
-    const record = typeof recordStr === 'string' ? JSON.parse(recordStr) : recordStr;
-    return { record, document: record.document || record };
-  }
-  // Try moon-engine:record: prefix
-  recordStr = await kv.get(`moon-engine:record:${id}`);
-  if (recordStr) {
-    const record = typeof recordStr === 'string' ? JSON.parse(recordStr) : recordStr;
-    return { record, document: record.document || record };
-  }
-  return null;
+/**
+ * What /ld/resource shows of a record: its published version, or a copy brought in from an outside source. Never a
+ * draft or a record waiting for review: these addresses ask for no sign-in.
+ */
+async function publicDocument(id: string): Promise<any | null> {
+  const record = await recordStore.getPublishedRecord(id);
+  if (record) return linkedData.publishedDocument(record);
+  return (await getImportedRecord(id))?.document ?? null;
 }
 
-// Public resource endpoint with full content negotiation
-app.get("/make-server-49c0e13c/ld/resource/:id", async (c) => {
+// The discovery page's record in one format; written by the same code as https://mooon.site/resource/…
+const LD_FORMATS = { jsonld: 'jsonld', turtle: 'ttl', ntriples: 'nt' } as const;
+async function sendLd(c: any, id: string, format: 'jsonld' | 'ttl' | 'nt') {
   try {
-    const id = c.req.param('id');
-    const accept = c.req.header('Accept') || 'application/json';
-    const resolved = await resolveRecordById(id);
-    if (!resolved) return c.json({ error: 'Resource not found', uri: id }, 404);
-    const { record, document } = resolved;
-    if (accept.includes('text/turtle')) {
-      const turtle = rdfToTurtle(document);
-      return c.text(turtle, 200, { 'Content-Type': 'text/turtle; charset=utf-8' });
-    }
-    if (accept.includes('application/ld+json')) {
-      return c.json(document, 200, { 'Content-Type': 'application/ld+json; charset=utf-8' });
-    }
-    if (accept.includes('application/n-triples')) {
-      const graph = document['@graph'] || [document];
-      const triples: string[] = [];
-      for (const node of graph) {
-        if (!node['@id']) continue;
-        const subject = `<${node['@id']}>`;
-        if (node['@type']) {
-          const types = Array.isArray(node['@type']) ? node['@type'] : [node['@type']];
-          for (const t of types) {
-            triples.push(`${subject} <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <${t.startsWith('bf:') ? 'http://id.loc.gov/ontologies/bibframe/' + t.slice(3) : t}> .`);
-          }
-        }
-        for (const [key, val] of Object.entries(node)) {
-          if (key.startsWith('@')) continue;
-          const predUri = key.startsWith('bf:') ? 'http://id.loc.gov/ontologies/bibframe/' + key.slice(3) : key;
-          if (typeof val === 'object' && val !== null && (val as any)['@id']) {
-            triples.push(`${subject} <${predUri}> <${(val as any)['@id']}> .`);
-          } else if (typeof val === 'string') {
-            triples.push(`${subject} <${predUri}> "${val.replace(/"/g, '\\"')}" .`);
-          }
-        }
-      }
-      return c.text(triples.join('\n'), 200, { 'Content-Type': 'application/n-triples; charset=utf-8' });
-    }
-    return c.json({
-      '@context': document['@context'], '@graph': document['@graph'],
-      _meta: { id: record.id, title: record.title, status: record.status || 'published',
-        uri: `https://moonlib.org/resource/${id}`,
-        contentNegotiation: { 'application/ld+json': `/ld/resource/${id}`, 'text/turtle': `/ld/resource/${id}`, 'application/n-triples': `/ld/resource/${id}` },
-        createdAt: record.createdAt, updatedAt: record.updatedAt }
-    });
+    const document = await publicDocument(id);
+    if (!document) return c.json({ error: 'No published record has this id' }, 404);
+    const body = format === 'ttl' ? await linkedData.toTurtle(document)
+      : format === 'nt' ? await linkedData.toNTriples(document)
+      : JSON.stringify(linkedData.toJsonLd(document), null, 2);
+    return c.body(body, 200, { 'Content-Type': `${linkedData.MEDIA_TYPES[format]}; charset=utf-8`, Vary: 'Accept' });
   } catch (error) {
-    console.error('[LD] Resource resolution error:', error);
-    return c.json({ error: 'Failed to resolve resource' }, 500);
+    console.error('[LD] Export error:', error);
+    return c.json({ error: 'Export failed' }, 500);
   }
+}
+app.get("/make-server-49c0e13c/ld/resource/:id", (c) => {
+  const wanted = linkedData.negotiate(c.req.header('Accept'));
+  return sendLd(c, c.req.param('id'), wanted === 'ttl' || wanted === 'nt' ? wanted : 'jsonld');
 });
-
-app.get("/make-server-49c0e13c/ld/resource/:id/jsonld", async (c) => {
-  try {
-    const id = c.req.param('id');
-    const resolved = await resolveRecordById(id);
-    if (!resolved) return c.json({ error: 'Not found' }, 404);
-    return c.json(resolved.document, 200, { 'Content-Type': 'application/ld+json; charset=utf-8' });
-  } catch (error) { console.error('[LD] JSON-LD export error:', error); return c.json({ error: 'Export failed' }, 500); }
-});
-
-app.get("/make-server-49c0e13c/ld/resource/:id/turtle", async (c) => {
-  try {
-    const id = c.req.param('id');
-    const resolved = await resolveRecordById(id);
-    if (!resolved) return c.json({ error: 'Not found' }, 404);
-    const turtle = rdfToTurtle(resolved.document);
-    return c.text(turtle, 200, { 'Content-Type': 'text/turtle; charset=utf-8' });
-  } catch (error) { console.error('[LD] Turtle export error:', error); return c.json({ error: 'Export failed' }, 500); }
-});
-
-app.get("/make-server-49c0e13c/ld/resource/:id/ntriples", async (c) => {
-  try {
-    const id = c.req.param('id');
-    const resolved = await resolveRecordById(id);
-    if (!resolved) return c.json({ error: 'Not found' }, 404);
-    const document = resolved.document;
-    const graph = document['@graph'] || [document];
-    const triples: string[] = [];
-    for (const node of graph) {
-      if (!node['@id']) continue;
-      const subject = `<${node['@id']}>`;
-      if (node['@type']) {
-        const types = Array.isArray(node['@type']) ? node['@type'] : [node['@type']];
-        for (const t of types) {
-          triples.push(`${subject} <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <${t.startsWith('bf:') ? 'http://id.loc.gov/ontologies/bibframe/' + t.slice(3) : t}> .`);
-        }
-      }
-      for (const [key, val] of Object.entries(node)) {
-        if (key.startsWith('@')) continue;
-        const predUri = key.startsWith('bf:') ? 'http://id.loc.gov/ontologies/bibframe/' + key.slice(3) : key;
-        if (typeof val === 'object' && val !== null && (val as any)['@id']) {
-          triples.push(`${subject} <${predUri}> <${(val as any)['@id']}> .`);
-        } else if (typeof val === 'string') {
-          triples.push(`${subject} <${predUri}> "${val.replace(/"/g, '\\"')}" .`);
-        }
-      }
-    }
-    return c.text(triples.join('\n'), 200, { 'Content-Type': 'application/n-triples; charset=utf-8' });
-  } catch (error) { console.error('[LD] N-Triples export error:', error); return c.json({ error: 'Export failed' }, 500); }
+app.get("/make-server-49c0e13c/ld/resource/:id/:format", (c) => {
+  const format = LD_FORMATS[c.req.param('format') as keyof typeof LD_FORMATS];
+  return format ? sendLd(c, c.req.param('id'), format) : c.json({ error: 'format must be jsonld, turtle or ntriples' }, 404);
 });
 
 // Discovery source metadata

@@ -13,3 +13,15 @@ test('the server has no /api/records routes', () => {
     assert.ok(!/\.(get|post|put|patch|delete)\(\s*['"`][^'"`]*\/api\/records/.test(source), file);
   }
 });
+
+test('open addresses show published records only: none reads the old copies of every record, drafts included', () => {
+  const read = (f: string) => readFileSync(new URL(`../supabase/functions/server/${f}`, import.meta.url), 'utf8');
+  // Every save still writes a copy to the key-value store, whatever its status. recordStore.tsx sorts them by status;
+  // aiEngine.tsx is behind the sign-in of /ai/. Nothing else may read them.
+  const copies = /(?:kv\.\w+|kvGet\w*)\(\s*["'`](?:bibframe:record:|record:|moon-engine:record:|moon:record:["'`$])/;
+  for (const f of ['index.tsx', 'discovery.tsx']) assert.doesNotMatch(read(f), copies, f);
+  const discovery = read('discoveryProviders.tsx');
+  assert.doesNotMatch(discovery, /getByPrefix\(\s*["'`]/, 'only the imported copies, by their own prefix');
+  assert.match(discovery, /IMPORTED = 'moon:record:imported-'/);
+  assert.match(read('index.tsx'), /async function publicDocument[\s\S]{0,200}getPublishedRecord\(id\)/);
+});
