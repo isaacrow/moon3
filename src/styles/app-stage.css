@@ -6,7 +6,7 @@
 .moon-stage-cover { position: absolute; inset: 0; display: grid; place-items: center; transition: opacity .45s ease, visibility 0s .45s; }
 .moon-stage-cover > img { width: min(200px, 44vw); animation: moon-breathe 2.4s ease-in-out infinite; }
 .moon-stage.ready .moon-stage-cover { opacity: 0; visibility: hidden; }
-.moon-stage-bar { position: absolute; bottom: 16px; inset-inline-start: 16px; display: flex; gap: 8px; opacity: .82; transition: opacity .2s; }
+.moon-stage-bar { position: absolute; bottom: 16px; inset-inline-start: 16px; display: flex; flex-wrap: wrap; max-width: calc(100% - 32px); white-space: nowrap; gap: 8px; opacity: .82; transition: opacity .2s; }
 .moon-stage-bar:hover, .moon-stage-bar:focus-within { opacity: 1; }
 @keyframes moon-breathe { 50% { transform: scale(1.05); opacity: .72; } }
 /* The screen the program was opened from waits behind it, as it was. */
