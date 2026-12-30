@@ -108,6 +108,7 @@ jobs:
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       MOON_JOB_TOKEN: ${{ secrets.MOON_JOB_TOKEN }}
+      RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
       SUPABASE_PROJECT_ID: gfbagczwhvxxstbfrfhu
     steps:
       - name: Checkout
@@ -136,6 +137,11 @@ jobs:
       - name: Hand the job token to the function
         if: env.SUPABASE_ACCESS_TOKEN != '' && env.MOON_JOB_TOKEN != ''
         run: supabase secrets set "MOON_JOB_TOKEN=$MOON_JOB_TOKEN" --project-ref "$SUPABASE_PROJECT_ID" --yes
+
+      # mooon.site/man starts and stops the rented online reader with RUNPOD_API_KEY (never printed).
+      - name: Hand the Runpod key to the function
+        if: env.SUPABASE_ACCESS_TOKEN != '' && env.RUNPOD_API_KEY != ''
+        run: supabase secrets set "RUNPOD_API_KEY=$RUNPOD_API_KEY" --project-ref "$SUPABASE_PROJECT_ID" --yes
 
       - name: Skipped (no SUPABASE_ACCESS_TOKEN secret)
         if: env.SUPABASE_ACCESS_TOKEN == ''
