@@ -100,7 +100,7 @@ def ask(lines, gpu=True):
     got = []
     for part in [lines[i:i + 45] for i in range(0, min(len(lines), 135), 45)]:      # a full page in parts: the model loses the line numbers of a long one
         page = "\n".join(f"[{n}] {t}" for n, t in part)[:4200]
-        r = requests.post(A.OLLAMA + "/api/chat", timeout=300, json=dict(model=A.MODEL if A.MODEL in have else have[0], format=FORM, options=o, stream=False, keep_alive="100s",
+        r = requests.post(A.OLLAMA + "/api/chat", timeout=300, json=dict(model=A.MODEL if A.MODEL in have else have[0], format=FORM, options=o, stream=False, keep_alive=A.KEEP,
                           messages=[dict(role="system", content=ASK), dict(role="user", content=page)]))
         r.raise_for_status()
         try:

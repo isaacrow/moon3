@@ -14,11 +14,11 @@ const LOGO = new URL('../../assets/black.png', import.meta.url).href;
 
 const WORDS: Record<Exclude<State, 'on'>, [string, string]> = {
   looking: ['نرى إن كان القارئ يعمل…', 'Checking whether the reader is on…'],
-  starting: ['القارئ يستيقظ. يستغرق ذلك دقيقة إلى ثلاث، ثم يفتح هنا وحده.', 'The reader is waking up. This takes one to three minutes, then it opens here by itself.'],
+  starting: ['القارئ يستيقظ. يستغرق ذلك نحو خمس دقائق، ثم يفتح هنا وحده.', 'The reader is waking up. This takes about five minutes, then it opens here by itself.'],
   off: ['القارئ مطفأ الآن. يطفئ نفسه بعد ساعة بلا استخدام.', 'The reader is off. It turns itself off after an hour without use.'],
   unset: ['لم يُربط القارئ بهذا الموقع بعد.', 'The reader is not connected to this site yet.'],
   denied: ['هذه الصفحة لمن أُذن له برؤية المخطوطات.', 'This page is for accounts that may see the manuscripts.'],
-  busy: ['بطاقة الرسوم مشغولة عند Runpod الآن. حاول بعد قليل.', 'Runpod has no free graphics card for the reader right now. Try again in a little while.'],
+  busy: ['لا بطاقة رسوم متاحة عند Runpod الآن. نحاول ثانية كل نصف دقيقة ما دامت هذه الصفحة مفتوحة.', 'Runpod has no free graphics card right now. This page tries again every half minute while it is open.'],
   failed: ['لم يصل الجواب. حاول ثانية.', 'No answer came. Try again.'],
 };
 
@@ -30,8 +30,8 @@ export function OnlineReader({ isAr, shown, onHome }: { isAr: boolean; shown: bo
   const live = useRef(true);
   const t = (ar: string, en: string) => (isAr ? ar : en);
 
-  const ask = async (start = false) => {
-    setState(start ? 'starting' : 'looking');
+  const ask = async (start = false, quietly = false) => {
+    if (!quietly) setState(start ? 'starting' : 'looking');
     let r: { ok: boolean; status: number; data: Answer };
     try { r = await moonFetch<Answer>(`/online-reader${start ? '/start' : ''}`, start ? { method: 'POST', body: {} } : {}); } catch { r = { ok: false, status: 0, data: {} }; }
     if (!live.current) return;
@@ -48,6 +48,13 @@ export function OnlineReader({ isAr, shown, onHome }: { isAr: boolean; shown: bo
     }, 6000);
     return () => clearInterval(again);
   }, [state, shown]);
+
+  // Nobody has to sit and press: a card is asked for again until one is free, but only while this page is being looked at.
+  useEffect(() => {
+    if (state !== 'busy' || !shown) return;
+    const again = setInterval(() => { if (!document.hidden) ask(true, true); }, 30_000);
+    return () => clearInterval(again);
+  }, [state, shown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const waiting = state === 'looking' || state === 'starting';
   return (

@@ -278,6 +278,15 @@ def told(text, numbers):
     return dict(unclear=False, topic=tidy(d["topic"]), summary=tidy(d["summary"]), points=points[:5])
 
 
+def so_far(text):
+    """The topic and the summary out of a form that is still being written, so that they can be read as they come"""
+    out = {}
+    for k in ("topic", "summary"):
+        if m := re.search(rf'"{k}"\s*:\s*"((?:[^"\\]|\\u[0-9a-fA-F]{{4}}|\\[^u])*)', text):
+            out[k] = json.loads(f'"{m[1]}"', strict=False)
+    return out
+
+
 def about(lines, lang="ar", gpu=True, title=""):
     """lines: [(number, text)] -> events: how far, then the parts"""
     import requests
@@ -295,13 +304,13 @@ def about(lines, lang="ar", gpu=True, title=""):
         page = ("الكتاب بحسب الفهرس: " if lang == "ar" else "The book, according to the catalogue: ") + title[:200] + "\n\n" + page
     o = dict(temperature=.1, num_predict=700, num_ctx=ask.CONTEXT, **({} if gpu else dict(num_gpu=0, num_thread=6)))
     with requests.post(ask.OLLAMA + "/api/chat", json=dict(model=model, messages=[dict(role="system", content=ASK[lang]), dict(role="user", content=page)],
-                                                           format=FORM, options=o, stream=True, keep_alive="100s"), stream=True, timeout=600) as r:
+                                                           format=FORM, options=o, stream=True, keep_alive=ask.KEEP), stream=True, timeout=600) as r:
         if r.status_code != 200:
             raise ValueError("The language model could not start: " + r.text[:200])
         for l in r.iter_lines():
             if l:
                 text += json.loads(l).get("message", {}).get("content", "")
-                yield dict(piece=len(text))
+                yield dict(piece=len(text), sofar=so_far(text))
     yield dict(about=told(text, {n for n, _ in lines}))
 
 

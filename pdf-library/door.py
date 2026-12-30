@@ -114,11 +114,20 @@ def page(file, n, B=(), start=None, end=None):
 
 
 # ---------------------------------------------------------------- who may ask
+def trial():
+    """Moon's own copy on this computer also has a web link, which changes: one address a line in trial.txt; usually none"""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "trial.txt"), encoding="utf-8") as f:
+            return [a for a in f.read().split() if re.fullmatch(r"https://[a-z0-9-]+\.trycloudflare\.com", a)]
+    except OSError:
+        return []
+
+
 def may(host, origin):
     """Only a page of Moon, or one opened on this computer, and only by this computer's own name (a borrowed name is a trick)"""
     if urllib.parse.urlparse("//" + (host or "")).hostname not in HERE:
         return False
-    return not origin or origin in SITES or urllib.parse.urlparse(origin).hostname in HERE
+    return not origin or origin in SITES or urllib.parse.urlparse(origin).hostname in HERE or origin in trial()
 
 
 class Door(BaseHTTPRequestHandler):

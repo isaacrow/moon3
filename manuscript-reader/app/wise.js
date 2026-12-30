@@ -19,8 +19,10 @@ function drawWise(t){const p=page,top=E('div',{class:'about_'},E('p',{class:'wai
   top.append(E('div',{class:'card sum_',dir:'auto'},...(a.topic?[E('p',{class:'topic_',dir:'auto'},raw_(a.topic))]:[]),E('p',{dir:'auto'},raw_(a.summary)),
    ...(a.points.length?[E('ul',{},...a.points.map(x=>E('li',{},E('button',{class:'plain point_',dir:'auto',onmouseenter:()=>glow(x.lines),onclick:()=>goto_(x.lines)},raw_(x.text)))))]:[])),
    E('p',{class:'note'},'Written by the AI from the text as it was read. It can be wrong: press a point to see its line.',' ',E('button',{class:'plain',onclick:()=>sum(true)},'Write it again')))}
+ const grow=s=>{let c=top.querySelector('.grow_');if(!c){c=E('div',{class:'card sum_ grow_',dir:'auto','aria-busy':'true'},E('p',{class:'topic_',dir:'auto'}),E('p',{dir:'auto'}));top.replaceChildren(E('h3',{},'What this page is about'),c)}// as it is being written
+  c.children[0].textContent=s.topic;c.children[1].textContent=s.summary||''}
  const sum=guard(async again=>{if(again)top.replaceChildren(E('p',{class:'wait busy'},'The AI is reading the page…'));else if(p.about)return show(p.about)
-  let e=null;await events('/api/about',{key:p.key,lang:LANG,again:!!again},x=>{if(x.about)p.about=x.about;if(x.error)e=x.error});if(!here_())return;if(e)top.replaceChildren(E('p',{class:'note'},e));else if(p.about)show(p.about)})
+  let e=null;await events('/api/about',{key:p.key,lang:LANG,again:!!again},x=>{if(x.about)p.about=x.about;if(x.error)e=x.error;if(x.sofar?.topic&&here_())grow(x.sofar)});if(!here_())return;if(e)top.replaceChildren(E('p',{class:'note'},e));else if(p.about)show(p.about)})
  guard(async()=>{const f=p.wise??=await api('/api/wise?key='+encodeURIComponent(p.key));if(!here_())return;rest.replaceChildren()
   if(f.sure<.6&&f.words>20)rest.append(E('p',{class:'note'},'Much of this page is uncertain, so names and hadith may be missed.'))
   if(f.hadith.length)rest.append(E('h3',{},'Hadith: authentic or not?'),E('p',{class:'note'},'Only what a named book says is shown. The app never judges a hadith itself.'),...folded_(f.hadith.map(v=>found('verse',raw_(sourceName(v.book,v)),v.lines,said_(v.text),rulingOf(v.ruling),...(v.also.length?[E('small',{},'Also in:',raw_(' '+v.also.map(b=>LANG==='ar'?b.ar:b.en).join(LANG==='ar'?'؛ ':'; ')))]:[]))),6))

@@ -95,6 +95,8 @@ export function AppStage({ app, shown, at, isAr, cataloger, url, onHome, onAt, o
       <div className="moon-stage-bar">
         <button type="button" className={pill} onClick={onHome}><img src={new URL('../../assets/black.png', import.meta.url).href} alt="" className="h-4 w-auto" data-glide /> {t('رجوع إلى مون', 'Back to Moon')}</button>
         {key && onDraft && state === 'ready' && <button type="button" className={pill} disabled={busy} onClick={catalogue}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FilePlus2 className="h-3.5 w-3.5" />} {t('فهرِسها في مون', 'Catalogue it in Moon')}</button>}
+        {/* Some browsers do not let a website show a program of this computer inside its page, and do not say so: this way always works. */}
+        {state !== 'away' && src && <a className={pill} href={src} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-3.5 w-3.5" /> {t('في صفحة وحده', 'In its own tab')}</a>}
         {error && <span role="alert" className="self-center px-3 py-1.5 rounded-full bg-white text-xs font-bold text-red-700 shadow">{error}</span>}
       </div>
     </section>

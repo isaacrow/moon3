@@ -2,45 +2,65 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { machineOf, readerState, startReader } from '../supabase/functions/server/onlineReader.tsx';
+import { MOST_AN_HOUR, cardsToTry, readerState, settingOf, startReader } from '../supabase/functions/server/onlineReader.tsx';
 
-const LINK = 'https://abc123def456-8791.proxy.runpod.net/k/' + 'x'.repeat(43);
-/** A stand-in for the internet: how the reader's link answers, how the machine stands, and what was asked of Runpod. */
-const net = (door: number, status: string, refuse = '') => {
-  const asked: string[] = [];
+const KEY = 'x'.repeat(43), SET = 'cmabc123def456/' + KEY;
+const card = (id: string, secure: number, memory = 16, availability = 'LOW') => ({ id: 'NVIDIA ' + id, memory, price: { secure }, availability });
+/** A stand-in for the internet: the machines there are, how the reader's door answers, the cards, and which of them are refused. */
+const net = (pods: any[], door = 502, gpus: any[] = [], gone: string[] = [], refusal = 400) => {
+  const rented: any[] = [], doors: string[] = [];
   const get = async (url: string, init?: RequestInit) => {
-    if (url === LINK) return new Response(null, { status: door });
-    assert.equal(url, 'https://api.runpod.io/graphql');
+    if (url.endsWith('/k/' + KEY)) { doors.push(url); return new Response(null, { status: door }); }
+    assert.ok(url.startsWith('https://api.runpod.io/v2/'));
     assert.equal((init!.headers as any).Authorization, 'Bearer K');
-    const q = JSON.parse(String(init!.body)).query as string;
-    asked.push(q);
-    if (refuse && q.startsWith('mutation')) return Response.json({ errors: [{ message: refuse }] });
-    return Response.json({ data: { pod: { desiredStatus: status }, podResume: { id: 'x' } } });
+    if (url.includes('/catalog/gpus?')) return Response.json({ gpus });
+    if (init!.method !== 'POST') return Response.json({ pods });
+    const b = JSON.parse(String(init!.body));
+    if (gone.includes(b.gpu.id)) return Response.json({ detail: 'no instances' }, { status: refusal });
+    rented.push(b);
+    return Response.json({ id: 'new1', status: 'PROVISIONING' }, { status: 201 });
   };
-  return { get, asked };
+  return { get, rented, doors };
 };
+const mine = (status: string, id = 'abc123', name = 'moon-online') => ({ id, name, status });
 
-test('the machine is named by its private link and by nothing else', () => {
-  assert.equal(machineOf(LINK), 'abc123def456');
-  for (const l of [undefined, '', 'https://evil.example/k/' + 'x'.repeat(43), LINK.replace('https', 'http'), LINK + '/../x', 'https://abc"){x}-8791.proxy.runpod.net/k/' + 'x'.repeat(43)]) assert.equal(machineOf(l), null);
+test('the one setting is a storage and a key, and nothing else', () => {
+  assert.deepEqual(settingOf(SET), { volume: 'cmabc123def456', key: KEY });
+  for (const s of [undefined, '', KEY, 'https://evil.example/k/' + KEY, 'cmabc123def456/short', SET + '/../x']) assert.equal(settingOf(s), null);
 });
 
-test('on, waking up, off, and not connected', async () => {
-  assert.equal(await readerState(LINK, 'K', net(303, 'RUNNING').get), 'on');
-  assert.equal(await readerState(LINK, 'K', net(502, 'RUNNING').get), 'starting');
-  assert.equal(await readerState(LINK, 'K', net(404, 'EXITED').get), 'off');
-  assert.equal(await readerState(LINK, undefined, net(404, 'RUNNING').get), 'off');
-  assert.equal(await readerState(undefined, 'K', net(303, 'RUNNING').get), 'unset');
+test('on, waking up, off, and not connected; other machines of the owner are left alone', async () => {
+  const on = net([mine('RUNNING')], 303);
+  assert.deepEqual(await readerState(SET, 'K', on.get), { state: 'on', link: `https://abc123-8791.proxy.runpod.net/k/${KEY}` });
+  assert.deepEqual(await readerState(SET, 'K', net([mine('RUNNING')], 502).get), { state: 'starting' });
+  assert.deepEqual(await readerState(SET, 'K', net([mine('EXITED'), mine('TERMINATED')], 303).get), { state: 'off' });
+  const other = net([mine('RUNNING', 'zzz', 'something-else')], 303);
+  assert.deepEqual(await readerState(SET, 'K', other.get), { state: 'off' });
+  assert.equal(other.doors.length, 0);
+  assert.deepEqual(await readerState(SET, undefined, on.get), { state: 'unset' });
+  assert.deepEqual(await readerState(undefined, 'K', on.get), { state: 'unset' });
 });
 
-test('starting asks for the machine only when it is off, and says when Runpod refuses', async () => {
-  const off = net(404, 'EXITED');
-  assert.equal(await startReader(LINK, 'K', off.get), 'starting');
-  assert.match(off.asked.at(-1)!, /podResume\(input: \{ podId: "abc123def456", gpuCount: 1 \}\)/);
-  const on = net(303, 'RUNNING');
-  assert.equal(await startReader(LINK, 'K', on.get), 'on');
-  assert.equal(on.asked.length, 0);
-  await assert.rejects(startReader(LINK, 'K', net(404, 'EXITED', 'There are not enough free GPUs').get), /not enough free/);
+test('only free cards that are big enough and within the limit, cheapest first', () => {
+  const ids = cardsToTry([card('dear', MOST_AN_HOUR + 0.01), card('limit', MOST_AN_HOUR, 24), card('small', 0.1, 8), card('taken', 0.2, 16, 'NONE'), card('cheap', 0.25), { ...card('AMD', 0.2), id: 'AMD x' }, { id: 'NVIDIA unknown', memory: 24 }] as any).map((g) => g.id);
+  assert.deepEqual(ids, ['NVIDIA cheap', 'NVIDIA limit']);
+});
+
+test('starting rents one machine with the storage, tries the next card when one is gone, and never a second machine', async () => {
+  const off = net([], 502, [card('B', 0.28, 20), card('A', 0.25)], ['NVIDIA A']);
+  assert.deepEqual(await startReader(SET, 'K', off.get), { state: 'starting' });
+  assert.equal(off.rented.length, 1);
+  assert.equal(off.rented[0].gpu.id, 'NVIDIA B');
+  assert.equal(off.rented[0].name, 'moon-online');
+  assert.deepEqual(off.rented[0].mounts, { global: [{ volumeId: 'cmabc123def456', path: '/store' }] });
+  assert.doesNotMatch(JSON.stringify(off.rented[0]), new RegExp(KEY));
+  for (const [status, door, state] of [['RUNNING', 303, 'on'], ['PROVISIONING', 502, 'starting']] as const) {
+    const n = net([mine(status)], door, [card('A', 0.25)]);
+    assert.equal((await startReader(SET, 'K', n.get)).state, state);
+    assert.equal(n.rented.length, 0);
+  }
+  await assert.rejects(startReader(SET, 'K', net([], 502, [card('A', 0.25)], ['NVIDIA A']).get), /no free gpu/);
+  await assert.rejects(startReader(SET, 'K', net([], 502, [card('A', 0.25), card('B', 0.3)], ['NVIDIA A'], 402).get), /no instances/);   // no balance: said at once
 });
 
 test('strangers learn nothing, and only the Super Admin spends money', () => {

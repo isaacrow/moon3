@@ -8,17 +8,17 @@ import re
 import sys
 
 VERSION = 1                                                          # raised when Moon needs something new from the reader
-SITES = {"https://mooon.site", "https://www.mooon.site"}
+SITES = {"https://mooon.site", "https://www.mooon.site", "http://localhost:5199"}      # the last: Moon's own copy on this computer
 
 
 def trial():
-    """The address of a copy of Moon that is being tried out before it goes live, one line in data/moon-trial.txt; usually none"""
+    """The addresses of Moon's own copy on this computer (tools/together.py), one a line in data/moon-trial.txt -> with a space between; usually none"""
     from . import ROOT
     try:
-        a = (ROOT / "data/moon-trial.txt").read_text(encoding="utf-8").strip()
+        a = (ROOT / "data/moon-trial.txt").read_text(encoding="utf-8").split()
     except OSError:
-        return None
-    return a if re.fullmatch(r"https://[a-z0-9-]+\.trycloudflare\.com", a) else None
+        return ""
+    return " ".join(x for x in a if re.fullmatch(r"https://[a-z0-9-]+\.trycloudflare\.com", x))
 
 
 def _server():
@@ -31,7 +31,7 @@ def _server():
 
 
 def may(origin, path):
-    return (origin in SITES or bool(origin) and origin == trial()) and path.split("?")[0].startswith("/moon/")
+    return (origin in SITES or bool(origin) and origin in trial().split()) and path.split("?")[0].startswith("/moon/")
 
 
 def record(key):

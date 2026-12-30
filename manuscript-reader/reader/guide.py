@@ -146,7 +146,7 @@ def ask(p, q, lang="ar", gpu=True, facts=None):
     page = "\n".join(f"[{n}] {t}" for n, t in around([(n, l.get("fixed") or l["text"]) for n, l in L.items()], q))
     ask_ = ("سؤال القارئ" if lang == "ar" else "Question") + ": " + q[:400]
     o = dict(temperature=.1, num_predict=300, num_ctx=A.CONTEXT, **({} if gpu else dict(num_gpu=0, num_thread=6)))
-    send = lambda: requests.post(A.OLLAMA + "/api/chat", timeout=300, json=dict(model=A.MODEL if A.MODEL in have else have[0], options=o, stream=False, keep_alive="100s",
+    send = lambda: requests.post(A.OLLAMA + "/api/chat", timeout=300, json=dict(model=A.MODEL if A.MODEL in have else have[0], options=o, stream=False, keep_alive=A.KEEP,
                       messages=[dict(role="user", content=f"{SAY[lang]}\n\n{page}\n\n{known(facts) if facts and re.search(LIST, q, re.I) else ''}\n{ask_}")]))
     r = send()
     r.raise_for_status()

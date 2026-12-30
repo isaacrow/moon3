@@ -10,6 +10,7 @@ python -m reader.ask --test        measure finding, answering and refusing on th
 from . import QUIET, ROOT
 import argparse
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -20,6 +21,7 @@ import requests
 from .shelf import DB, FIND, KINDS, STOP, stem, terms, title, words
 
 OLLAMA = "http://127.0.0.1:11434"
+KEEP = os.environ.get("READER_CHAT_KEEP", "100s")                     # how long the chat model stays on the card: short here, where the card is shared with the page reader
 MODEL = "qwen2.5:7b"
 CONTEXT = 6144
 NOT_FOUND = dict(ar="لم أجد جواباً عن هذا السؤال في المكتبة.", en="I did not find an answer to this in the library.")
@@ -206,7 +208,7 @@ def chat(messages, gpu=True, model=MODEL, most=600, images=None):
     o = dict(temperature=0.1, num_predict=most, num_ctx=CONTEXT)
     if not gpu:
         o.update(num_gpu=0, num_thread=6)                            # training keeps the graphics card
-    with requests.post(OLLAMA + "/api/chat", json=dict(model=model, messages=messages, options=o, stream=True, keep_alive="100s"), stream=True, timeout=600) as r:
+    with requests.post(OLLAMA + "/api/chat", json=dict(model=model, messages=messages, options=o, stream=True, keep_alive=KEEP), stream=True, timeout=600) as r:
         if r.status_code != 200:
             raise ValueError("The language model could not start: " + r.text[:200])
         for l in r.iter_lines():
@@ -229,7 +231,7 @@ def warm(model=MODEL):
     """Loads the model before the question comes."""
     if model in wake() and not loaded():
         try:
-            requests.post(OLLAMA + "/api/chat", json=dict(model=model, messages=[], options=dict(num_ctx=CONTEXT), keep_alive="100s"), timeout=60)
+            requests.post(OLLAMA + "/api/chat", json=dict(model=model, messages=[], options=dict(num_ctx=CONTEXT), keep_alive=KEEP), timeout=60)
         except requests.RequestException:
             pass
 
