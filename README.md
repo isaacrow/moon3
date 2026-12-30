@@ -57,7 +57,7 @@ The editor can also talk to a local FOLIO (Okapi on :9130), VuFind (:8085) and S
 ```
 src/app/            React app: components (WolfMoon.tsx is Moon Studio), contexts, i18n, API clients
 src/services/       BIBFRAME producer, normalizer, import, ontology registry, OPAC service
-supabase/functions/server/   edge function (index.tsx, accountRoutes.tsx, recordRoutes.tsx, ...)
+supabase/functions/server/   edge function (index.tsx, accountRoutes.tsx, ...)
 ontologies/         official LC BIBFRAME and BFLC ontology files
 public/records/     sample records in every format
 test/               node:test suites (run with tsx)

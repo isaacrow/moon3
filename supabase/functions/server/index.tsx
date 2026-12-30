@@ -27,7 +27,6 @@ import * as authorityMergeIntegrity from "./authorityMergeIntegrity.tsx";
 import * as jwtAuth from "./jwtAuth.tsx";
 import * as observability from "./observability.tsx";
 import * as loadTesting from "./loadTesting.tsx";
-import recordRoutes from "./recordRoutes.tsx";
 import circulationRoutes from "./circulationRoutes.tsx";
 import acquisitionsRoutes from "./acquisitionsRoutes.tsx";
 import listsRoutes from "./listsRoutes.tsx";
@@ -5319,7 +5318,6 @@ app.delete("/make-server-49c0e13c/test/cleanup",
 // ═══════════════════════════════════════════════════════════
 // 📚 RECORD LIFECYCLE API (V2)
 // ═══════════════════════════════════════════════════════════
-app.route('/make-server-49c0e13c', recordRoutes);
 app.route('/make-server-49c0e13c', accountRoutes);
 app.route('/make-server-49c0e13c', circulationRoutes);
 app.route('/make-server-49c0e13c', acquisitionsRoutes);
