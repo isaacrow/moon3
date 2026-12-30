@@ -14,6 +14,7 @@ Newest first. Each line names the pull request that made the change.
 - A work's address also works by its record id. (#229)
 - Safety: the early record API (/api/records), which had no sign-in check and which nothing used, is removed; every package with a known weakness is updated (vite, axios, i18next, js-yaml, tar and others).
 - Safety: the discovery search and /ld/resource no longer give out drafts or records waiting for review; they show published records only, and never who catalogued them. Their Turtle and N-Triples now come from the same code as Moon's public addresses.
+- Fixed: the discovery page finds Moon's own published records again, and its numbers, author and subject browsing, filters and import work. It read a storage table that does not exist and showed the error as "nothing found". Search there now ignores Arabic spelling differences and word order.
 
 ## November 2026
 

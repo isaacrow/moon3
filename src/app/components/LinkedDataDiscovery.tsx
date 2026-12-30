@@ -29,6 +29,9 @@ import {
   Import} from "lucide-react";
 import { projectId } from "../../../utils/supabase/info";
 import { moonHeaders } from "../utils/moonApi";
+import {
+  contributorsOf as extractContributors, dateOf as extractDate, languagesOf, subjectsOf as extractSubjects, titleOf,
+} from "../../../supabase/functions/server/discoveryFields.tsx";
 import "../../styles/glassmorphism.css";
 
 // ============================== TYPES ==============================
@@ -232,26 +235,8 @@ async function downloadRdf(recordId: string, format: RdfFormat) {
 
 // ============================== HELPERS ==============================
 
-function extractTitle(doc: any): string {
-  if (!doc?.["@graph"]) return "Untitled";
-  for (const node of doc["@graph"]) {
-    if (node["@type"]?.includes?.("Title") || node["@type"]?.includes?.("bf:Title")) {
-      return node["bf:mainTitle"] || node["http://id.loc.gov/ontologies/bibframe/mainTitle"] || "";
-    }
-  }
-  // Fallback: look in Work node
-  for (const node of doc["@graph"]) {
-    const types = Array.isArray(node["@type"]) ? node["@type"] : [node["@type"] || ""];
-    if (types.some((t: string) => t.includes("Work"))) {
-      const title = node["bf:title"];
-      if (typeof title === "string") return title;
-      if (title?.["bf:mainTitle"]) return title["bf:mainTitle"];
-      if (title?.["mainTitle"]) return title["mainTitle"];
-      if (title?.["rdfs:label"]) return title["rdfs:label"];
-    }
-  }
-  return "Untitled";
-}
+const extractTitle = (doc: any): string => titleOf(doc) || "Untitled";
+const extractLanguage = (doc: any): string => languagesOf(doc)[0]?.label.split("/").pop() || "";
 
 function extractWorkData(doc: any): any {
   if (!doc?.["@graph"]) return null;
@@ -267,64 +252,6 @@ function extractInstanceData(doc: any): any[] {
     const types = Array.isArray(n["@type"]) ? n["@type"] : [n["@type"] || ""];
     return types.some((t: string) => t.includes("Instance"));
   });
-}
-
-function extractContributors(doc: any): Array<{ label: string; uri: string; role?: string }> {
-  if (!doc?.["@graph"]) return [];
-  const contribs: Array<{ label: string; uri: string; role?: string }> = [];
-  for (const node of doc["@graph"]) {
-    const types = Array.isArray(node["@type"]) ? node["@type"] : [node["@type"] || ""];
-    if (types.some((t: string) => t.includes("Contribution"))) {
-      const agent = node["bf:agent"] || node["http://id.loc.gov/ontologies/bibframe/agent"];
-      if (agent) {
-        const label = typeof agent === "object" ? (agent["rdfs:label"] || agent["@id"] || "") : String(agent);
-        const uri = typeof agent === "object" ? (agent["@id"] || "") : "";
-        const role = node["bf:role"]?.["rdfs:label"] || node["bf:role"]?.["@id"] || "";
-        contribs.push({ label, uri, role: typeof role === "string" ? role : "" });
-      }
-    }
-  }
-  return contribs;
-}
-
-function extractSubjects(doc: any): Array<{ label: string; uri: string }> {
-  if (!doc?.["@graph"]) return [];
-  const subjects: Array<{ label: string; uri: string }> = [];
-  for (const node of doc["@graph"]) {
-    const subj = node["bf:subject"] || node["http://id.loc.gov/ontologies/bibframe/subject"];
-    if (subj) {
-      const items = Array.isArray(subj) ? subj : [subj];
-      for (const s of items) {
-        const label = typeof s === "object" ? (s["rdfs:label"] || s["@id"] || "") : String(s);
-        const uri = typeof s === "object" ? (s["@id"] || "") : "";
-        subjects.push({ label, uri });
-      }
-    }
-  }
-  return subjects;
-}
-
-function extractLanguage(doc: any): string {
-  if (!doc?.["@graph"]) return "";
-  for (const node of doc["@graph"]) {
-    const lang = node["bf:language"] || node["http://id.loc.gov/ontologies/bibframe/language"];
-    if (lang) {
-      if (typeof lang === "object") return lang["rdfs:label"] || lang["@id"]?.split("/").pop() || "";
-      return String(lang).split("/").pop() || "";
-    }
-  }
-  return "";
-}
-
-function extractDate(doc: any): string {
-  if (!doc?.["@graph"]) return "";
-  for (const node of doc["@graph"]) {
-    const types = Array.isArray(node["@type"]) ? node["@type"] : [node["@type"] || ""];
-    if (types.some((t: string) => t.includes("ProvisionActivity") || t.includes("Publication"))) {
-      return node["bf:date"] || node["http://id.loc.gov/ontologies/bibframe/date"] || "";
-    }
-  }
-  return "";
 }
 
 function countTriples(doc: any): number {
@@ -1077,7 +1004,8 @@ function RecordDetailView({ record, TH, isLegacy, glassCard, glassInput, t, isRt
   const date = extractDate(doc);
   const tripleCount = countTriples(doc);
   const entityCount = countEntities(doc);
-  const recordUri = `https://moonlib.org/resource/${record.id}`;
+  // The record's own address: the Work's in Moon, or the page it came from.
+  const recordUri: string = record.source === "internal" ? work?.["@id"] || "" : record.sourceUri || work?.["@id"] || "";
 
   return (
     <div>
@@ -1126,14 +1054,14 @@ function RecordDetailView({ record, TH, isLegacy, glassCard, glassInput, t, isRt
             </div>
 
             {/* URI with copy */}
-            <div className="flex items-center gap-2 p-3 rounded-xl mb-4" style={{ background: TH.inputBg, border: `1px solid ${TH.inputBorder}` }}>
+            {recordUri && <div className="flex items-center gap-2 p-3 rounded-xl mb-4" style={{ background: TH.inputBg, border: `1px solid ${TH.inputBorder}` }}>
               <Link2 className="h-4 w-4 shrink-0" style={{ color: TH.accent }} />
               <code className="text-xs flex-1 truncate" style={{ color: TH.accentDim }}>{recordUri}</code>
               <button onClick={() => onCopyUri(recordUri)} className="p-1.5 rounded-lg transition-colors"
                 style={{ background: TH.badgeBg }}>
                 {copied ? <Check className="h-3.5 w-3.5" style={{ color: TH.success }} /> : <Copy className="h-3.5 w-3.5" style={{ color: TH.badgeText }} />}
               </button>
-            </div>
+            </div>}
 
             {/* Linked Data Badges */}
             <div className="flex flex-wrap gap-2 mb-4">

@@ -28,10 +28,9 @@
  *   - ShareVDEProvider     (Share-VDE — Virtual Discovery Environment)
  */
 
-import * as db from "./db.tsx";
+import * as kv from "./kv_store.tsx";
 import { listPublishedRecords } from "./recordStore.tsx";
 import { publishedDocument } from "./linkedData.tsx";
-const kv = { set: db.kvSet, get: db.kvGet, del: db.kvDel, getByPrefix: db.kvGetByPrefix };
 
 // ===================== TYPES =====================
 
@@ -288,7 +287,11 @@ export class InternalProvider implements DiscoveryProvider {
   isEnabled() { return true; }
 
   async search(_query: string, _limit = 50): Promise<NormalizedRecord[]> {
-    const [published, imported] = await Promise.all([listPublishedRecords(), kv.getByPrefix(IMPORTED)]);
+    const [published, imported] = await Promise.all([
+      listPublishedRecords(),
+      // The imported copies are an extra: without them, Moon's own records are still found.
+      kv.getByPrefix(IMPORTED).catch((error) => { console.error('[Discovery] imported copies not read:', error); return []; }),
+    ]);
     return [
       ...published.map((r): NormalizedRecord => ({
         id: r.id, title: r.title, document: publishedDocument(r), createdAt: r.createdAt || '', updatedAt: r.saved || '',
@@ -2487,9 +2490,11 @@ export async function federatedSearch(
         }
       }
     } else {
-      console.log('[Federation] Provider failed:', result.reason);
+      console.error('[Federation] Provider failed:', result.reason);
     }
   }
+  // When every source asked for failed, that is an error, not a search that found nothing.
+  if (providerResults.length > 0 && providerResults.every((r) => r.status === 'rejected')) throw new Error('No source could be searched');
 
   return allRecords;
 }

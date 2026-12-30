@@ -5,8 +5,8 @@
  * (LOC, VIAF, Open Library) via the provider registry.
  */
 
-import * as db from "./db.tsx";
-const kv = { set: db.kvSet, get: db.kvGet, del: db.kvDel, getByPrefix: db.kvGetByPrefix };
+import * as kv from "./kv_store.tsx";
+import { contributorsOf, dateOf, kindsOf, languagesOf, matches, subjectsOf, titleOf } from "./discoveryFields.tsx";
 import {
   federatedSearch,
   getInternalRecords,
@@ -72,17 +72,8 @@ export async function discover(query: DiscoveryQuery): Promise<DiscoveryResults>
   // Get all records from federated providers
   let records = await getAllNormalizedRecords(query.q, sourcesFilter);
 
-  // Full-text search (additional client-side filtering for internal records)
-  if (query.q) {
-    const lowerQuery = query.q.toLowerCase();
-    records = records.filter((record: any) => {
-      // Search in title
-      if (record.title?.toLowerCase().includes(lowerQuery)) return true;
-      // Search in document
-      const searchable = JSON.stringify(record.document || {}).toLowerCase();
-      return searchable.includes(lowerQuery);
-    });
-  }
+  // Every word of the search must be in the record; Arabic spelling and accents do not matter
+  if (query.q) records = records.filter((record) => matches(record, query.q!));
 
   // Apply facet filters
   if (query.facets) {
@@ -188,7 +179,7 @@ export async function getWorkCluster(workUri: string): Promise<{
 
   // Find all Instances of this Work
   const instances: any[] = [];
-  const items: any[] = [];
+  const allItems: any[] = [];
 
   for (const record of allRecords) {
     try {
@@ -205,15 +196,17 @@ export async function getWorkCluster(workUri: string): Promise<{
 
         // Check if Item
         if (node['@type']?.includes('bf:Item') || node['@type']?.includes('http://id.loc.gov/ontologies/bibframe/Item')) {
-          // Items link to Instances, which link to Works
-          // Would need to check Instance first
-          items.push(node);
+          allItems.push(node);
         }
       }
     } catch {
       continue;
     }
   }
+
+  // Items link to Instances, which link to the Work
+  const ids = new Set(instances.map((i) => i['@id']).filter(Boolean));
+  const items = allItems.filter((i) => ids.has(i['bf:itemOf']?.['@id'] ?? i['bf:itemOf']));
 
   return {
     work,
@@ -240,7 +233,7 @@ export async function getAuthorityPage(authorityUri: string): Promise<{
   const authority = authorities
     .map((a: string) => {
       try {
-        return JSON.parse(a);
+        return typeof a === 'string' ? JSON.parse(a) : a;
       } catch {
         return null;
       }
@@ -295,101 +288,16 @@ export async function getSubjectHierarchy(subjectUri: string): Promise<{
 
 // ===== HELPER FUNCTIONS =====
 
-function extractTypes(document: any): string[] {
-  if (!document?.['@graph']) return [];
-  
-  const types = new Set<string>();
-  for (const node of document['@graph']) {
-    if (node['@type']) {
-      const nodeTypes = Array.isArray(node['@type']) ? node['@type'] : [node['@type']];
-      nodeTypes.forEach((t: string) => {
-        if (t.includes('Work')) types.add('Work');
-        if (t.includes('Instance')) types.add('Instance');
-        if (t.includes('Item')) types.add('Item');
-      });
-    }
-  }
-  
-  return Array.from(types);
-}
-
-function extractLanguages(document: any): string[] {
-  if (!document?.['@graph']) return [];
-  
-  const languages = new Set<string>();
-  for (const node of document['@graph']) {
-    const lang = node['bf:language'] || node['http://id.loc.gov/ontologies/bibframe/language'];
-    if (lang) {
-      const langUri = typeof lang === 'object' ? lang['@id'] : lang;
-      if (langUri) languages.add(langUri);
-    }
-  }
-  
-  return Array.from(languages);
-}
-
-function extractContributors(document: any): string[] {
-  if (!document?.['@graph']) return [];
-  
-  const contributors = new Set<string>();
-  for (const node of document['@graph']) {
-    if (node['@type']?.includes('Contribution')) {
-      const agent = node['bf:agent'] || node['http://id.loc.gov/ontologies/bibframe/agent'];
-      if (agent) {
-        const agentUri = typeof agent === 'object' ? agent['@id'] : agent;
-        if (agentUri) contributors.add(agentUri);
-      }
-    }
-  }
-  
-  return Array.from(contributors);
-}
-
-function extractDate(document: any): string | null {
-  if (!document?.['@graph']) return null;
-  
-  for (const node of document['@graph']) {
-    if (node['@type']?.includes('ProvisionActivity') || node['@type']?.includes('Publication')) {
-      const date = node['bf:date'] || node['http://id.loc.gov/ontologies/bibframe/date'];
-      if (date) return date;
-    }
-  }
-  
-  return null;
-}
+const extractTypes = kindsOf;
+const extractLanguages = (document: any): string[] => languagesOf(document).map((l) => l.uri);
+const extractContributors = (document: any): string[] => [...new Set(contributorsOf(document).map((c) => c.uri))];
+const extractDate = (document: any): string | null => dateOf(document) || null;
+const extractTitle = titleOf;
 
 function recordLinksToEntity(document: any, entityType: string, entityUri: string): boolean {
-  if (!document?.['@graph']) return false;
-  
-  for (const node of document['@graph']) {
-    switch (entityType) {
-      case 'agent':
-        if (node['@type']?.includes('Contribution')) {
-          const agent = node['bf:agent'] || node['http://id.loc.gov/ontologies/bibframe/agent'];
-          const agentUri = typeof agent === 'object' ? agent['@id'] : agent;
-          if (agentUri === entityUri) return true;
-        }
-        break;
-      
-      case 'subject':
-        const subject = node['bf:subject'] || node['http://id.loc.gov/ontologies/bibframe/subject'];
-        if (subject) {
-          const subjectUri = typeof subject === 'object' ? subject['@id'] : subject;
-          if (subjectUri === entityUri) return true;
-        }
-        break;
-      
-      case 'language':
-        const lang = node['bf:language'] || node['http://id.loc.gov/ontologies/bibframe/language'];
-        if (lang) {
-          const langUri = typeof lang === 'object' ? lang['@id'] : lang;
-          if (langUri === entityUri) return true;
-        }
-        break;
-    }
-  }
-  
-  return false;
+  const linked = entityType === 'agent' ? contributorsOf(document) : entityType === 'subject' ? subjectsOf(document)
+    : entityType === 'language' ? languagesOf(document) : [];
+  return linked.some((x) => x.uri === entityUri);
 }
 
 function calculateFacets(records: any[]): Facet[] {
@@ -444,9 +352,10 @@ function calculateFacets(records: any[]): Facet[] {
 
   // Language facet
   const langCounts: Record<string, number> = {};
+  const names: Record<string, string> = {};
   records.forEach(record => {
-    const languages = extractLanguages(record.document);
-    languages.forEach(lang => {
+    languagesOf(record.document).forEach(({ uri: lang, label }) => {
+      if (label !== lang) names[lang] ||= label;
       langCounts[lang] = (langCounts[lang] || 0) + 1;
     });
   });
@@ -455,7 +364,7 @@ function calculateFacets(records: any[]): Facet[] {
     label: 'Language',
     values: Object.entries(langCounts).map(([value, count]) => ({
       value,
-      label: extractLanguageLabel(value),
+      label: names[value] || extractLanguageLabel(value),
       count
     })).sort((a, b) => b.count - a.count).slice(0, 10)
   });
@@ -463,8 +372,8 @@ function calculateFacets(records: any[]): Facet[] {
   // Contributor facet
   const contribCounts: Record<string, number> = {};
   records.forEach(record => {
-    const contributors = extractContributors(record.document);
-    contributors.forEach(contrib => {
+    contributorsOf(record.document).forEach(({ uri, label }) => { if (label !== uri) names[uri] ||= label; });
+    extractContributors(record.document).forEach(contrib => {
       contribCounts[contrib] = (contribCounts[contrib] || 0) + 1;
     });
   });
@@ -473,7 +382,7 @@ function calculateFacets(records: any[]): Facet[] {
     label: 'Contributor',
     values: Object.entries(contribCounts).map(([value, count]) => ({
       value,
-      label: extractContributorLabel(value),
+      label: names[value] || extractContributorLabel(value),
       count
     })).sort((a, b) => b.count - a.count).slice(0, 20)
   });
@@ -509,25 +418,12 @@ function sortRecords(records: any[], sortBy: string): any[] {
   }
 }
 
-function extractTitle(document: any): string | null {
-  if (!document?.['@graph']) return null;
-  
-  for (const node of document['@graph']) {
-    if (node['@type']?.includes('Title')) {
-      return node['bf:mainTitle'] || node['http://id.loc.gov/ontologies/bibframe/mainTitle'];
-    }
-  }
-  
-  return null;
-}
-
 function extractLanguageLabel(uri: string): string {
   const match = uri.match(/\/([a-z]{3})$/);
   return match ? match[1].toUpperCase() : uri;
 }
 
 function extractContributorLabel(uri: string): string {
-  // Would look up from authority table
   return uri.split('/').pop() || uri;
 }
 
