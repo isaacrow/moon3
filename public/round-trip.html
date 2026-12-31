@@ -79,7 +79,7 @@
     var recs = data.records.filter(function (r) { return show === 'all' || r.issues.length; });
     document.getElementById('records').innerHTML = recs.length ? recs.map(function (r) {
       var issues = r.issues.map(function (i) {
-        return '<li>' + esc(i.tag) + (i.code ? ' $' + esc(i.code) : '') + ': ' + KIND[i.kind] + (i.before ? ' (“' + esc(i.before) + '”' + (i.after ? ' → “' + esc(i.after) + '”' : '') + ')' : '') + '</li>';
+        return '<li>' + esc(i.tag) + (i.code ? (i.code === 'ind1' ? ' first indicator' : ' $' + esc(i.code)) : '') + ': ' + KIND[i.kind] + (i.before ? ' (“' + esc(i.before) + '”' + (i.after ? ' → “' + esc(i.after) + '”' : '') + ')' : '') + '</li>';
       }).join('');
       return '<details class="rec"' + (show === 'issues' && recs.length < 6 ? ' open' : '') + '><summary><b dir="auto">' + esc(r.title || r.id) + '</b><span class="muted">LC ' + esc(r.id) + '</span>' +
         (r.issues.length ? '<span class="tag bad">' + r.issues.length + ' difference' + (r.issues.length > 1 ? 's' : '') + '</span>' : '<span class="tag good">came back whole</span>') + '</summary>' +
@@ -101,7 +101,7 @@
     share.textContent = pct + '%'; share.className = 'big ' + (pct >= 90 ? 'ok' : 'low');
     document.getElementById('summary').innerHTML = esc(d.clean) + ' of ' + esc(n) + ' records came back whole, every field they had in its place.<span class="ar" dir="rtl">' + d.clean + ' من ' + n + ' تسجيلة رجعت كاملة، كل حقولها في مكانها.</span>';
     document.getElementById('counts').innerHTML = d.counts.length ? '<ul style="margin:0">' + d.counts.map(function (c) {
-      var p = c[0].split(' '); return '<li>' + esc(p.slice(1).join(' ')) + ': ' + KIND[p[0]] + ', in ' + c[1] + ' record' + (c[1] > 1 ? 's' : '') + '</li>';
+      var p = c[0].split(' '); return '<li>' + esc(p.slice(1).join(' ').replace('$ind1', ' first indicator')) + ': ' + KIND[p[0]] + ', in ' + c[1] + ' record' + (c[1] > 1 ? 's' : '') + '</li>';
     }).join('') + '</ul>' : 'Nothing.';
     document.getElementById('source').textContent = d.set.name + ' (' + d.set.source + ')';
     render();

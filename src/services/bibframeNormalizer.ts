@@ -178,7 +178,7 @@ const COERCIONS: Record<string, Coercion> = {
   'bf:descriptionConventions': { type: 'bf:DescriptionConventions', vocab: code(/^[a-z]{2,8}$/, `${LOC_VOCAB}descriptionConventions/`) },
   'bf:geographicCoverage': {
     type: 'bf:GeographicCoverage',
-    vocab: s => (/^[a-z]{1,2}-[a-z-]*$/.test(s) ? `${LOC_VOCAB}geographicAreas/${s.replace(/-+$/, '')}` : undefined)
+    vocab: s => (/^[a-z]{1,4}-[a-z-]*$/.test(s) ? `${LOC_VOCAB}geographicAreas/${s.replace(/-+$/, '')}` : undefined)
   },
   'bf:agent': { type: 'bf:Agent' },
   'bf:heldBy': { type: 'bf:Agent' },

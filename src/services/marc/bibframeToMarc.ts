@@ -8,7 +8,8 @@ import type { DataField, MarcField, MarcRecord, Subfield } from './marcRecord';
 import { nodeToEvent, eventsToMarc, type TransmissionEvent } from '../transmission';
 import { autoFill008 } from './marc008Auto';
 import { fromMarcKey } from './marcKey';
-import { MAPPED } from './marcToBibframe';
+import { ARABIC_SCRIPT, lettersOf, MAPPED, reads880Code, READS_880 } from './marcToBibframe';
+import { RELATOR_TERMS } from './relators';
 import { conditionOf, ITEM_ACTIONS, MARK_KINDS } from '../specialVocab';
 
 const BF = 'http://id.loc.gov/ontologies/bibframe/';
@@ -48,7 +49,6 @@ const field = (tag: string, ind1: string, ind2: string, subfields: (Subfield | n
 };
 const sf = (code: string, value: string | undefined): Subfield | null => (value ? [code, value] : null);
 
-const ARABIC_SCRIPT = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿]/;
 /** A subfield that may have a parallel Arabic-script value: [code, value, Arabic value]. */
 type PSub = [code: string, main: string, alt?: string];
 /** The romanized value and its Arabic-script parallel, when a value is held in both; else the one value. */
@@ -91,13 +91,22 @@ function inlineReferences(graph: any[]): any[] {
 
 export function bibframeToMarc(doc: { '@graph': any[] }, options: { recordId?: string; now?: Date } = {}): MarcRecord {
   const graph = inlineReferences(doc['@graph'] || []);
-  const work = graph.find((n) => isA(n, 'bf:Work') && !get(n, 'expressionOf')) || graph.find((n) => isA(n, 'bf:Work')) || {};
+  // The record's Work: the first that does not express another Work of the graph (one may express a Hub, its uniform title).
+  const works = graph.filter((n) => isA(n, 'bf:Work'));
+  const work = works.find((n) => !works.some((w) => w !== n && !!w['@id'] && all(get(n, 'expressionOf')).some((x) => x?.['@id'] === w['@id']))) || works[0] || {};
   const instance = graph.find((n) => isA(n, 'bf:Instance')) || {};
   const item = graph.find((n) => isA(n, 'bf:Item')) || {};
   const admin = graph.find((n) => isA(n, 'bf:AdminMetadata')) || {};
   const now = options.now || new Date();
   const fields: MarcField[] = [];
   const push = (f: MarcField | null) => { if (f) fields.push(f); };
+  /** The record's own MARC, kept at import for what BIBFRAME does not hold. */
+  const keptAll = all(instance['moonext:marcField']).map(fromMarcKey).filter((x): x is DataField => !!x);
+  const link6 = (f: DataField) => f.subfields.find(([c]) => c === '6')?.[1] || '';
+  const unlinked = (f: DataField): DataField => ({ ...f, subfields: f.subfields.filter(([c]) => c !== '6') });
+  /** A role's word ($e): its label, or LC's word for the relator when it has none (a saved record keeps the link only).
+   *  Not for "contributor", which is what Moon saves when no role was given. */
+  const roleWord = (r: any) => { const t = text(r); return t ? (/^[a-z]{3}$/.test(t) ? '' : t) : (codeIn(r, 'relators') !== 'ctb' && RELATOR_TERMS[codeIn(r, 'relators')]) || ''; };
 
   // Parallel scripts, as LC records them: when a value is held in both Arabic script and romanization,
   // the field carries the romanization and $6 880-NN, and a linked 880 carries the Arabic ($6 TAG-NN/(3/r).
@@ -149,13 +158,25 @@ export function bibframeToMarc(doc: { '@graph': any[] }, options: { recordId?: s
       if (value && (ind1 !== '7' || scheme)) push(field('024', ind1, ' ', [sf('a', value), ind1 === '7' ? sf('2', scheme) : null]));
     }
   }
-  // More than one language: all of them in 041 (the 008 holds the first).
-  const languages = all(get(work, 'language')).map((l) => codeIn(l, 'languages')).filter(Boolean);
-  if (languages.length > 1) push(field('041', '0', ' ', languages.map((l) => sf('a', l))));
+  // More than one language: all of them in 041 (the 008 holds the first). The record's own 041 goes back as it was
+  // (its first indicator 1 marks a translation, $h the language translated from) while the languages are still the
+  // same; when they were edited, the new ones take their place and the rest of the field stays.
+  const languages = [...new Set(all(get(work, 'language')).map((l) => codeIn(l, 'languages')).filter(Boolean))];
+  const kept041 = keptAll.filter((x) => x.tag === '041').map(unlinked);
+  const codes041 = [...new Set(kept041.flatMap((f) => f.subfields.filter(([c]) => c === 'a' || c === 'd').flatMap(([, v]) => v.trim().toLowerCase().match(/[a-z]{3}/g) || [])).filter((c) => !/^(und|zxx|mul)$/.test(c)))];
+  // (The first language comes from the 008, which can name one the 041 does not.)
+  const sameLanguages = codes041.every((c) => languages.includes(c)) && languages.slice(1).every((c) => codes041.includes(c));
+  const original = all(get(work, 'translationOf'))[0];
+  if (kept041.length && sameLanguages) kept041.forEach(push);
+  else if (kept041.length && languages.length) push(field('041', kept041[0].ind1, kept041[0].ind2, [...languages.map((l) => sf('a', l)), ...kept041[0].subfields.filter(([c]) => !/[ad]/.test(c))]));
+  else if (original && languages.length) {
+    const from = codeIn(get(resolve(original, graph), 'language'), 'languages');
+    push(field('041', '1', ' ', [...languages.map((l) => sf('a', l)), sf('h', from)]));
+  } else if (languages.length > 1) push(field('041', '0', ' ', languages.map((l) => sf('a', l))));
   push(field('040', ' ', ' ', [sf('b', codeIn(get(admin, 'descriptionLanguage'), 'languages')), sf('e', codeIn(get(admin, 'descriptionConventions'), 'descriptionConventions'))]));
   // Geographic area codes (MARC 043, padded to seven characters: "a-iq---"), from the Work's coverage.
   const areas = [...new Set(all(get(work, 'geographicCoverage')).map((g) => codeIn(g, 'geographicAreas')).filter(Boolean))];
-  if (areas.length) push(field('043', ' ', ' ', areas.slice(0, 3).map((a) => sf('a', a.padEnd(7, '-')))));
+  if (areas.length) push(field('043', ' ', ' ', areas.map((a) => sf('a', a.padEnd(7, '-')))));
   for (const c of all(get(work, 'classification'))) {
     const portion = text(get(c, 'classificationPortion'));
     if (isA(c, 'bf:ClassificationLcc')) push(field('050', ' ', '4', [sf('a', portion), sf('b', text(get(c, 'itemPortion')))]));
@@ -180,7 +201,7 @@ export function bibframeToMarc(doc: { '@graph': any[] }, options: { recordId?: s
     if (key && /^[1678](00|10|11)$/.test(key.tag)) {
       const tag = `${primary ? '1' : '7'}${suffix}`;
       const extra = [
-        ...roles.map((r) => sf('e', text(r) && !/^[a-z]{3}$/.test(text(r)) ? text(r) : '')).filter((s): s is Subfield => !!s),
+        ...roles.map((r) => sf('e', roleWord(r))).filter((s): s is Subfield => !!s),
         ...[sf('0', uri(agent))].filter((s): s is Subfield => !!s),
         ...roles.map((r) => sf('4', codeIn(r, 'relators'))).filter((s): s is Subfield => !!s),
       ];
@@ -205,7 +226,7 @@ export function bibframeToMarc(doc: { '@graph': any[] }, options: { recordId?: s
     }
     pfield(`${primary ? '1' : '7'}${suffix}`, ind1, ' ', [
       ps('a', agent),
-      ...roles.map((r) => plain(sf('e', text(r) && !/^[a-z]{3}$/.test(text(r)) ? text(r) : ''))),
+      ...roles.map((r) => plain(sf('e', roleWord(r)))),
       plain(sf('0', uri(agent))),
       ...roles.map((r) => plain(sf('4', codeIn(r, 'relators')))),
     ]);
@@ -254,12 +275,22 @@ export function bibframeToMarc(doc: { '@graph': any[] }, options: { recordId?: s
   rda('337', get(instance, 'media'), 'mediaTypes', 'rdamedia');
   rda('338', get(instance, 'carrier'), 'carriers', 'rdacarrier');
   // A series statement given in both scripts is one series with an 880; otherwise one 490 per statement.
-  const series = get(instance, 'seriesStatement');
-  if (scripts(series).alt) pfield('490', '0', ' ', [ps('a', series)]);
-  // 'Series ; 7' is $a Series ; $v 7 (the last ' ; ' parts the volume from the title).
-  else for (const s of texts(series)) {
+  // 'Series ; 7' is $a Series ; $v 7 (the last ' ; ' parts the volume from the title). A title that already ends
+  // in the mark ('Silsilah ; ; 7', as Moon once read them) gets it once.
+  const seriesParts = (s: string): [string, string] => {
     const semi = s.lastIndexOf(' ; ');
-    push(field('490', '0', ' ', semi > 0 ? [sf('a', s.slice(0, semi) + ' ;'), sf('v', s.slice(semi + 3))] : [sf('a', s)]));
+    if (semi <= 0) return [s, ''];
+    return [s.slice(0, semi).replace(/[\s;؛\u200e\u200f]+$/u, '') + (ARABIC_SCRIPT.test(s) ? ' ؛' : ' ;'), s.slice(semi + 3).replace(/^[\s\u200e\u200f]+/u, '')];
+  };
+  const statements = texts(get(instance, 'seriesStatement'));
+  for (let i = 0; i < statements.length; i++) {
+    const [one, next] = [statements[i], statements[i + 1]];
+    // The two scripts of one series stand next to each other, romanized first (either way round when they are all there is).
+    const paired = next !== undefined && ARABIC_SCRIPT.test(one) !== ARABIC_SCRIPT.test(next) && (!ARABIC_SCRIPT.test(one) || statements.length === 2);
+    const [a, v] = seriesParts(paired && ARABIC_SCRIPT.test(one) ? next : one);
+    const [altA, altV] = paired ? seriesParts(ARABIC_SCRIPT.test(one) ? one : next) : ['', ''];
+    pfield('490', '0', ' ', [['a', a, altA || undefined], v ? ['v', v, altV || undefined] : null]);
+    if (paired) i++;
   }
 
   // ---- Notes ----
@@ -384,13 +415,22 @@ export function bibframeToMarc(doc: { '@graph': any[] }, options: { recordId?: s
   // Moon's own stays. Compared on the subfields Moon maps.
   // A pre-RDA 260 takes the place of the 264 Moon writes for it. The field keeps Moon's own link to its 880
   // ($6), and that 880 is told the field's tag.
-  const PART = /^(020|082|250|260|502|505|856)$/;
+  const PART = /^(010|020|082|250|260|490|502|505|520|856)$/;
   const WRITTEN_AS: Record<string, string> = { '260': '264' };
-  const MAPPED_CODES: Record<string, RegExp> = { '020': /a/, '082': /a/, '250': /a/, '260': /[abc]/, '264': /[abc]/, '502': /a/, '505': /[agrt]/, '856': /u/ };
-  const words = (f: DataField) => f.subfields.filter(([c]) => MAPPED_CODES[f.tag].test(c)).map(([, v]) => v.replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase()).sort().join('|'); // in any order
-  const keptAll = all(instance['moonext:marcField']).map(fromMarcKey).filter((x): x is DataField => !!x);
+  const MAPPED_CODES: Record<string, RegExp> = { '010': /a/, '020': /a/, '082': /a/, '250': /a/, '260': /[abc]/, '264': /[abc]/, '490': /[av]/, '502': /[a-d]/, '505': /[agrt]/, '520': /a/, '856': /u/ };
+  const words = (f: DataField) => {
+    let of = f.subfields.filter(([c]) => MAPPED_CODES[f.tag].test(c));
+    // Moon reads the first date of a 260 that gives two (a reprint: $a Berlin, $c 1861 $a [Baghdad, $c 1964]).
+    if (f.tag === '260') { const first = of.find(([c]) => c === 'c'); of = of.filter((s) => s[0] !== 'c' || s === first); }
+    // An ISBN is its number, without "(pbk.)".
+    const letters = of.map(([, v]) => (f.tag === '020' ? v.replace(/\(.*$/, '') : v).replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase());
+    // Several titles in one 490 are read as one, in their order; elsewhere the order does not matter.
+    return f.tag === '490' ? letters.join('') : letters.sort().join('|');
+  };
+  /** A kept field with none of the subfields Moon reads (020 with a price alone, a cancelled number): only the original has it. */
+  const onlyKept = (f: DataField) => PART.test(f.tag) && (f.tag === '020' ? !/\d/.test(words(f)) : !words(f).replace(/\|/g, ''));
   const replaced = new Set<number>();
-  for (const k of keptAll.filter((x) => PART.test(x.tag))) {
+  for (const k of keptAll.filter((x) => PART.test(x.tag) && !onlyKept(x))) {
     const as = WRITTEN_AS[k.tag] || k.tag;
     const at = fields.findIndex((x, i) => !replaced.has(i) && x.tag === as && 'subfields' in x && words(x as DataField) === words(k));
     if (at < 0) continue;
@@ -400,14 +440,13 @@ export function bibframeToMarc(doc: { '@graph': any[] }, options: { recordId?: s
     fields[at] = { ...k, subfields: ownLink ? [ownLink, ...subfields] : subfields };
     const n = ownLink?.[1].match(/^880-(\d+)/)?.[1];
     const alt = n ? fields.find((x) => x.tag === '880' && 'subfields' in x && x.subfields.some(([c, v]) => c === '6' && v.startsWith(`${as}-${n}`))) as DataField | undefined : undefined;
+    if (alt) { alt.ind1 = k.ind1; alt.ind2 = k.ind2; }
     if (alt) alt.subfields = alt.subfields.map(([c, v]) => (c === '6' ? [c, k.tag + v.slice(3)] : [c, v]) as Subfield);
   }
 
   // Fields kept from MARC that Moon has no BIBFRAME for (moonext:marcField), placed among the others by tag.
   // Its $6 is written again below, with the number it gets in this record.
-  const link6 = (f: DataField) => f.subfields.find(([c]) => c === '6')?.[1] || '';
-  const unlinked = (f: DataField): DataField => ({ ...f, subfields: f.subfields.filter(([c]) => c !== '6') });
-  for (const f of keptAll.filter((x) => !MAPPED.test(x.tag)).map(unlinked)) {
+  for (const f of keptAll.filter((x) => (!MAPPED.test(x.tag) && x.tag !== '041') || onlyKept(x)).map(unlinked)) {
     if (fields.some((x) => x.tag === f.tag && 'subfields' in x && JSON.stringify(x.subfields) === JSON.stringify(f.subfields))) continue;
     const at = fields.findIndex((x) => x.tag > f.tag && x.tag !== '880');
     if (at < 0) fields.push(f); else fields.splice(at, 0, f);
@@ -422,7 +461,27 @@ export function bibframeToMarc(doc: { '@graph': any[] }, options: { recordId?: s
     if (!tag || n === '00') { fields.push(alt); continue; }
     const base = keptAll.find((x) => x.tag === tag && link6(x).startsWith(`880-${n}`));
     // The words of the exported field may be fewer than the kept one's (Moon writes the subfields it maps).
-    const target = base && fields.find((x): x is DataField => x.tag === tag && 'subfields' in x && !link6(x) && !!wordsOf(x) && wordsOf(base).startsWith(wordsOf(x)));
+    const says = (x: MarcField): x is DataField => !!base && x.tag === tag && 'subfields' in x && !!wordsOf(x) && wordsOf(base).startsWith(wordsOf(x));
+    const read = READS_880.test(tag) && !(tag.startsWith('7') && base?.subfields.some(([c]) => c === 't'));
+    // Moon wrote an 880 for this field from the Arabic it read, but some of it (the date in Arabic digits …) only the
+    // original has: the original takes its place while everything Moon read of it is still the same.
+    const own = read && fields.filter(says).map((x) => fields.find((y): y is DataField => y.tag === '880' && 'subfields' in y && !!link6(x) && link6(y).startsWith(`${tag}-${link6(x).slice(4)}`))).find((y) => {
+      if (!y) return false;
+      const values = (f: DataField, c: string) => f.subfields.filter(([d]) => d === c).map(([, v]) => lettersOf(v));
+      return y.subfields.filter(([c]) => /[a-df-z]/.test(c)).every(([c, v]) => {
+        const kept = values(alt, c);
+        return kept.includes(lettersOf(v)) || kept.join('') === lettersOf(v) || ((!reads880Code(tag, c) || !kept.length) && values(base!, c).includes(lettersOf(v)));
+      });
+    });
+    if (own) {
+      const number = link6(own).slice(4, 6);
+      own.ind1 = alt.ind1; own.ind2 = alt.ind2;
+      own.subfields = alt.subfields.map(([c, v]) => (c === '6' ? [c, `${tag}-${number}${rest}`] : [c, v]) as Subfield);
+      continue;
+    }
+    // Arabic that Moon reads but no longer has was taken out by a person: it does not come back.
+    if (read && alt.subfields.some(([c, v]) => reads880Code(tag, c) && ARABIC_SCRIPT.test(lettersOf(v)))) continue;
+    const target = fields.find((x): x is DataField => says(x) && !link6(x));
     if (!target) continue;
     const number = String(++last880).padStart(2, '0');
     target.subfields = [['6', `880-${number}`], ...target.subfields];

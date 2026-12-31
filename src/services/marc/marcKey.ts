@@ -16,7 +16,10 @@ export function toMarcKey(f: DataField, drop: RegExp = LINKAGE): string {
 }
 
 /** The field a marcKey names; null when it is not one ("100", two indicators, then $-subfields). */
-export function fromMarcKey(key: unknown): DataField | null {
+export function fromMarcKey(value: unknown): DataField | null {
+  // A saved record holds it as a JSON-LD value ([{ "@value": "1001 $a…" }]), an imported one as plain text.
+  const one = Array.isArray(value) ? value[0] : value;
+  const key = one && typeof one === 'object' ? (one as any)['@value'] : one;
   if (typeof key !== 'string') return null;
   const m = key.match(/^(\d{3})(.)(.)(\$.*)$/s);
   if (!m || /^00/.test(m[1])) return null;
